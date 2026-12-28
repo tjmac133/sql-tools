@@ -55,6 +55,9 @@ export interface ColumnInfo {
 
 export interface ObjectSchema {
   name: string;
+  schema?: string;
+  tablespace?: string;
+  comment?: string;
   object_type: string;
   columns: ColumnInfo[];
   indexes: Array<{ name: string; columns: string[]; unique: boolean }>;

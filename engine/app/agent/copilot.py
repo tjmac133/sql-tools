@@ -235,16 +235,56 @@ class CopilotAgent:
             total_chars += len(block)
         context_text = "\n\n".join(context_parts)
 
+        # Inject a compact full-database table directory (table name + comment) within context budget
+        # so the LLM sees ALL tables in the active DB (including multi-schema Postgres & Oracle tablespaces)
+        table_dir_text = ""
+        missing_comment_tip = ""
+        try:
+            conn_rec = self.system_db.get_connection(connection_id, include_password=True)
+            if conn_rec:
+                eff_conn = dict(conn_rec)
+                if database:
+                    eff_conn["database_name"] = database
+                tmap, _ = self.system_db.get_permissions(connection_id)
+                objs = [
+                    o
+                    for o in get_connector(eff_conn).list_objects()
+                    if o.get("object_type") in ("table", "view", "collection")
+                    and tmap.get(o["name"].lower(), "READ_DATA") != "NONE"
+                ]
+                dir_lines: List[str] = []
+                no_zh_cnt = 0
+                for o in objs[:120]:
+                    cmt = (o.get("comment") or "").strip()
+                    if not re.search(r"[\u4e00-\u9fff]", cmt):
+                        no_zh_cnt += 1
+                    ts = (o.get("tablespace") or "").strip()
+                    extra = f" ({cmt})" if cmt else ""
+                    if ts:
+                        extra += f" [表空间:{ts}]"
+                    dir_lines.append(f"- {o['name']}{extra}")
+                if dir_lines:
+                    joined = "\n".join(dir_lines)[:2800]
+                    table_dir_text = f"\n\n### 当前库表目录总览（共 {len(objs)} 张，按需对照）\n{joined}"
+                if len(objs) >= 3 and no_zh_cnt / len(objs) >= 0.5:
+                    missing_comment_tip = (
+                        f"注意：当前库有 {no_zh_cnt}/{len(objs)} 张表缺少中文注释，若生成的 SQL 表/字段与实际业务含义有偏差，"
+                        "请补充表/字段注释或在下方点击「👎 差」录入纠偏规则。"
+                    )
+        except Exception:
+            pass
+
         active_db_label = database or "当前默认库"
         messages: List[Dict[str, Any]] = [
             {
                 "role": "system",
                 "content": (
                     f"你是 sql-tools 内置数据库 AI 助手，当前操作的唯一目标数据库为 `{active_db_label}`（严禁跨库引用或猜测其他数据库的表和字段）：\n"
-                    "1. 下方知识库仅提供当前数据库的**表结构、字段、索引、表关系**以及人工标记的**[正例学习] / [纠偏规则]**（不含表内行数据）；请优先复用正例写法、严格遵守纠偏规则，依据真实表名与字段名编写准确 SQL（使用 ```sql 代码块输出）。\n"
+                    "1. 下方知识库提供当前数据库的**表目录、表结构、字段、索引、表关系**以及人工标记的**[正例学习] / [纠偏规则]**（不含表内行数据）；请优先复用正例写法、严格遵守纠偏规则，依据真实表名与字段名编写准确 SQL（使用 ```sql 代码块输出）。\n"
                     "2. 若需查看具体行数据、枚举值或统计结果，可调用 `execute_authorized_readonly_query` 按需单独查询（返回给上下文的数据受行数与字符上限限制）。\n"
-                    "3. 你没有任何直接写库权限，遇到修改/更新/删除/建表请求时，必须先只读查清目标数据，再调用 `propose_data_modification` 提交人工审核提案。\n\n"
-                    f"{context_text}"
+                    "3. 你没有任何直接写库权限，遇到修改/更新/删除/建表请求时，必须先只读查清目标数据，再调用 `propose_data_modification` 提交人工审核提案。\n"
+                    + (f"4. {missing_comment_tip}\n" if missing_comment_tip else "")
+                    + f"{table_dir_text}\n\n### 检索命中的详细表结构与规则\n{context_text}"
                 ),
             }
         ]

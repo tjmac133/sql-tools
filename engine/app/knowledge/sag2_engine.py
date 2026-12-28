@@ -53,6 +53,32 @@ def tokenize_for_fts5(text: str) -> str:
     return " ".join(tokens)
 
 
+_ZH_EN_QUERY_SYNONYMS: List[Tuple[Tuple[str, ...], Tuple[str, ...]]] = [
+    (("余额", "结余"), ("balance", "bal", "ending", "closing", "init")),
+    (("期初", "初始"), ("init", "opening", "begin", "initial")),
+    (("期末", "结存"), ("end", "ending", "closing")),
+    (("月份", "每月", "按月", "月度", "账期", "期间"), ("month", "period", "date", "time", "year")),
+    (("金额", "总额", "发生额", "收入", "支出", "费用"), ("amount", "amt", "total", "money", "price", "fee")),
+    (("借方", "贷方"), ("debit", "credit")),
+    (("凭证", "分录", "记账", "流水", "账单", "明细"), ("voucher", "journal", "entry", "ledger", "trans", "detail", "bill", "flow")),
+    (("科目", "账户", "账号"), ("subject", "account", "acct")),
+    (("账套", "账簿"), ("book", "ledger")),
+    (("合同",), ("contract",)),
+    (("订单",), ("order",)),
+    (("用户", "客户", "会员"), ("user", "customer", "member", "client")),
+    (("组织", "公司", "机构", "部门"), ("org", "organization", "company", "dept")),
+    (("供应商",), ("supplier", "vendor")),
+    (("商品", "产品", "物料"), ("product", "item", "goods", "material")),
+    (("退货", "退款"), ("return", "refund")),
+    (("日志", "审计", "记录"), ("log", "audit", "record")),
+    (("对话", "会话", "消息"), ("conversation", "chat", "message")),
+]
+
+
+def _has_chinese(text: Optional[str]) -> bool:
+    return bool(text and re.search(r"[\u4e00-\u9fff]", text))
+
+
 def extract_query_terms(query: str) -> List[str]:
     raw_tokens = tokenize_for_fts5(query).split()
     seen: Set[str] = set()
@@ -62,7 +88,19 @@ def extract_query_terms(query: str) -> List[str]:
         if tok not in seen and re.match(r"^[\u4e00-\u9fffA-Za-z0-9_]+$", tok):
             seen.add(tok)
             out.append(tok)
-        if len(out) >= 24:
+        if len(out) >= 20:
+            break
+    # Expand Chinese business terms to common English SQL table/column tokens so BM25 finds English-named tables
+    q_low = (query or "").lower()
+    for zh_keys, en_keys in _ZH_EN_QUERY_SYNONYMS:
+        if any(zk in q_low for zk in zh_keys):
+            for ek in en_keys:
+                if ek not in seen:
+                    seen.add(ek)
+                    out.append(ek)
+                if len(out) >= 32:
+                    break
+        if len(out) >= 32:
             break
     return out
 
@@ -295,9 +333,16 @@ class SAG2Engine:
                         continue
                     lvl = tmap.get(tname.lower(), "READ_DATA")
                     t_col_pol = cmap.get(tname.lower(), {})
+                    t_comment = (schema.get("comment") or "").strip()
+                    t_ts = (schema.get("tablespace") or "").strip()
+                    meta_line = f"对象类型: {schema.get('object_type', 'table')} | 当前行数: {schema.get('row_count')}"
+                    if t_ts:
+                        meta_line += f" | 表空间: {t_ts}"
+                    if t_comment:
+                        meta_line += f" | 表注释: {t_comment}"
                     lines = [
                         f"# 表结构卡片: `{tname}` (授权级别: {lvl})",
-                        f"对象类型: {schema.get('object_type', 'table')} | 当前行数: {schema.get('row_count')}",
+                        meta_line,
                         "## 可见字段列表",
                     ]
                     entities: Set[str] = {tname.lower()}
@@ -832,7 +877,16 @@ class SAG2Engine:
             scoped_cols = visible_cols[: self.MAX_COLS_PER_TABLE]
             omitted_cols = max(0, len(visible_cols) - self.MAX_COLS_PER_TABLE)
 
-            sections.append(f"## {obj_type.upper()} `{tname}`（{len(visible_cols)} 列）")
+            t_comment = (schema.get("comment") or obj.get("comment") or "").strip()
+            t_ts = (schema.get("tablespace") or obj.get("tablespace") or "").strip()
+            missing_col_comments = sum(1 for c in visible_cols if not _has_chinese(c.get("comment")))
+
+            header_extra: List[str] = [f"{len(visible_cols)} 列"]
+            if t_ts:
+                header_extra.append(f"表空间: {t_ts}")
+            if t_comment:
+                header_extra.append(t_comment)
+            sections.append(f"## {obj_type.upper()} `{tname}`（{' · '.join(header_extra)}）")
             col_parts: List[str] = []
             for c in scoped_cols:
                 flags: List[str] = []
@@ -843,7 +897,9 @@ class SAG2Engine:
                 if c.get("nullable") is False:
                     flags.append("NOT NULL")
                 flag_str = f" [{'/'.join(flags)}]" if flags else ""
-                col_parts.append(f"`{c['name']}` ({c.get('data_type', 'TEXT')}{flag_str})")
+                c_cmt = (c.get("comment") or "").strip()
+                cmt_str = f" — {c_cmt}" if c_cmt else ""
+                col_parts.append(f"`{c['name']}` ({c.get('data_type', 'TEXT')}{flag_str}{cmt_str})")
             if omitted_cols:
                 col_parts.append(f"... 其余 {omitted_cols} 列已省略")
             sections.append(f"- **字段**：{', '.join(col_parts) if col_parts else '暂无字段元数据'}")
@@ -882,8 +938,23 @@ class SAG2Engine:
                     "column_count": len(visible_cols),
                     "indexed_columns": sorted(indexed_cols),
                     "foreign_key_count": len(fks),
+                    "has_chinese_comment": _has_chinese(t_comment),
+                    "missing_col_comments": missing_col_comments,
                 }
             )
+
+        tables_no_zh = [t["table"] for t in learned_tables if not t.get("has_chinese_comment")]
+        total_cols_cnt = sum(t.get("column_count", 0) for t in learned_tables)
+        missing_cols_cnt = sum(t.get("missing_col_comments", 0) for t in learned_tables)
+        comment_warning = ""
+        if learned_tables and (len(tables_no_zh) > 0 or missing_cols_cnt > 0):
+            comment_warning = (
+                f"检测到 {len(tables_no_zh)}/{len(learned_tables)} 张表缺少中文表注释、"
+                f"{missing_cols_cnt}/{total_cols_cnt} 列缺少中文字段注释；建议在数据库补充注释或在知识库中录入业务口径，以显著提升 AI 生成 SQL 准确率。"
+            )
+            sections.append("## 元数据注释缺失提示")
+            sections.append(f"- {comment_warning}")
+            sections.append("")
 
         if existing_rels:
             sections.append("## 已配置的逻辑表关系")
