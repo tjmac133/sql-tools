@@ -190,28 +190,92 @@ class CopilotAgent:
         url: str,
         headers: Dict[str, str],
         payload: Dict[str, Any],
-        timeout_sec: float = 90.0,
+        timeout_sec: float = 120.0,
     ) -> Dict[str, Any]:
-        """Resilient HTTP/1.1 POST avoiding incomplete chunked read / keep-alive drops on LLM gateways."""
+        """Resilient OpenAI-compatible HTTP/1.1 client using SSE streaming first.
+
+        Using `stream=True` prevents reverse proxies/LLM relays from dropping silent TCP connections
+        (`incomplete chunked read`) during long model generation, and tolerates peers that close
+        the connection immediately after sending `[DONE]` without a trailing chunk terminator.
+        """
         req_headers = dict(headers)
         req_headers.setdefault("Connection", "close")
         req_headers.setdefault("Accept-Encoding", "identity")
+        stream_payload = {**payload, "stream": True}
         last_err: Optional[Exception] = None
+
         for attempt in range(2):
+            content_parts: List[str] = []
+            tool_calls_acc: Dict[int, Dict[str, Any]] = {}
+            got_any_chunk = False
             try:
                 with httpx.Client(
                     http2=False,
                     timeout=httpx.Timeout(timeout_sec, connect=15.0, read=timeout_sec, write=30.0),
                 ) as client:
-                    resp = client.post(url, headers=req_headers, json=payload)
-                    resp.raise_for_status()
-                    return resp.json()
+                    with client.stream("POST", url, headers=req_headers, json=stream_payload) as resp:
+                        if resp.status_code >= 400:
+                            err_body = resp.read().decode("utf-8", errors="ignore")[:300]
+                            raise RuntimeError(f"HTTP {resp.status_code}: {err_body}")
+                        ctype = (resp.headers.get("content-type") or "").lower()
+                        # If gateway ignored stream=True and returned plain JSON
+                        if "text/event-stream" not in ctype and "application/json" in ctype:
+                            raw = resp.read().decode("utf-8", errors="ignore")
+                            return json.loads(raw)
+
+                        for line in resp.iter_lines():
+                            if not line:
+                                continue
+                            s = line.strip()
+                            if not s.startswith("data:"):
+                                continue
+                            data_str = s[5:].strip()
+                            if data_str == "[DONE]":
+                                break
+                            try:
+                                chunk = json.loads(data_str)
+                            except Exception:
+                                continue
+                            got_any_chunk = True
+                            choices = chunk.get("choices") or []
+                            if not choices:
+                                continue
+                            delta = choices[0].get("delta") or choices[0].get("message") or {}
+                            if delta.get("content"):
+                                content_parts.append(str(delta["content"]))
+                            for tc in delta.get("tool_calls") or []:
+                                idx = int(tc.get("index", 0))
+                                acc = tool_calls_acc.setdefault(
+                                    idx,
+                                    {"id": tc.get("id") or f"call_{idx}", "type": "function", "function": {"name": "", "arguments": ""}},
+                                )
+                                if tc.get("id"):
+                                    acc["id"] = tc["id"]
+                                fn = tc.get("function") or {}
+                                if fn.get("name"):
+                                    acc["function"]["name"] += str(fn["name"])
+                                if fn.get("arguments"):
+                                    acc["function"]["arguments"] += str(fn["arguments"])
             except (httpx.RemoteProtocolError, httpx.ReadTimeout, httpx.ConnectError, httpx.ReadError) as exc:
-                last_err = exc
-                if attempt == 0:
-                    continue
-                raise
-        raise last_err or RuntimeError("LLM HTTP request failed")
+                # If peer closed cleanly after delivering tokens (common incomplete chunked read at EOF), keep our result!
+                if got_any_chunk and (content_parts or tool_calls_acc):
+                    pass
+                else:
+                    last_err = exc
+                    if attempt == 0:
+                        continue
+                    raise
+
+            msg_obj: Dict[str, Any] = {"role": "assistant", "content": "".join(content_parts)}
+            if tool_calls_acc:
+                msg_obj["tool_calls"] = [tool_calls_acc[k] for k in sorted(tool_calls_acc.keys())]
+            if msg_obj["content"] or msg_obj.get("tool_calls"):
+                return {"choices": [{"message": msg_obj}]}
+            if attempt == 0:
+                # Fallback to non-streaming POST on second attempt if SSE yielded empty
+                stream_payload = {**payload, "stream": False}
+                continue
+        raise last_err or RuntimeError("LLM returned empty response")
 
     def _chat_with_llm(
         self,

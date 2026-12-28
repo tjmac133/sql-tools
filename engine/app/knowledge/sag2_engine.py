@@ -783,22 +783,46 @@ class SAG2Engine:
                 else:
                     if llm.get("api_key"):
                         headers["Authorization"] = f"Bearer {llm['api_key']}"
-                    resp = client.post(
-                        llm["base_url"].rstrip("/") + "/chat/completions",
-                        headers=headers,
-                        json={
-                            "model": llm["model"],
-                            "temperature": 0.1,
-                            "stream": False,
-                            "messages": [
-                                {"role": "system", "content": "你是资深数据库架构师与 SQL 优化专家。"},
-                                {"role": "user", "content": prompt},
-                            ],
-                        },
-                    )
-                    if resp.status_code == 200:
-                        text = resp.json()["choices"][0]["message"]["content"].strip()
-                        return text, llm["model"]
+                    parts: List[str] = []
+                    try:
+                        with client.stream(
+                            "POST",
+                            llm["base_url"].rstrip("/") + "/chat/completions",
+                            headers=headers,
+                            json={
+                                "model": llm["model"],
+                                "temperature": 0.1,
+                                "stream": True,
+                                "messages": [
+                                    {"role": "system", "content": "你是资深数据库架构师与 SQL 优化专家。"},
+                                    {"role": "user", "content": prompt},
+                                ],
+                            },
+                        ) as resp:
+                            if resp.status_code == 200:
+                                ctype = (resp.headers.get("content-type") or "").lower()
+                                if "text/event-stream" not in ctype and "application/json" in ctype:
+                                    data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+                                    text = data["choices"][0]["message"]["content"].strip()
+                                    return text, llm["model"]
+                                for line in resp.iter_lines():
+                                    s = (line or "").strip()
+                                    if not s.startswith("data:"):
+                                        continue
+                                    ds = s[5:].strip()
+                                    if ds == "[DONE]":
+                                        break
+                                    try:
+                                        ch = json.loads(ds)
+                                        delta = (ch.get("choices") or [{}])[0].get("delta") or {}
+                                        if delta.get("content"):
+                                            parts.append(str(delta["content"]))
+                                    except Exception:
+                                        continue
+                    except Exception:
+                        pass
+                    if parts:
+                        return "".join(parts).strip(), llm["model"]
         except Exception:
             pass
         return "", None
