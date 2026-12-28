@@ -31,6 +31,7 @@ interface Props {
   onDeleteConnection: (conn: ConnectionRecord) => void;
   onSelectDatabase: (connId: string, dbName: string) => void;
   onSelectObject: (name: string, objectType: string) => void;
+  onDoubleClickObject?: (name: string, objectType: string) => void;
   onOpenNewConn: () => void;
   onRefresh: () => void;
   onTreeAction: (action: {
@@ -74,6 +75,7 @@ export const SidebarTree: React.FC<Props> = ({
   onDeleteConnection,
   onSelectDatabase,
   onSelectObject,
+  onDoubleClickObject,
   onOpenNewConn,
   onRefresh,
   onTreeAction,
@@ -346,7 +348,9 @@ export const SidebarTree: React.FC<Props> = ({
                                           <button
                                             key={`${obj.object_type}-${obj.name}`}
                                             onClick={() => onSelectObject(obj.name, obj.object_type)}
+                                            onDoubleClick={() => onDoubleClickObject?.(obj.name, obj.object_type)}
                                             onContextMenu={(e) => openTableMenu(e, c, dbName, obj)}
+                                            title="双击打开表数据 · 右击查看操作菜单"
                                             className={`w-full flex items-center justify-between gap-1 px-2 py-1 rounded text-left transition ${
                                               selected ? 'bg-sky-600/30 text-sky-100' : 'text-slate-300 hover:bg-slate-800/70'
                                             }`}
@@ -387,7 +391,7 @@ export const SidebarTree: React.FC<Props> = ({
 
       {/* Footer */}
       <div className="px-3 py-2 border-t border-slate-800 bg-slate-950/60 text-[10px] text-slate-500 leading-tight">
-        点击任意节点可展开/折叠 · 右击数据库或表可执行导出/导入/备份。
+        双击表打开数据 · 单击节点展开/折叠 · 右击数据库或表执行导出/导入/备份。
       </div>
 
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}

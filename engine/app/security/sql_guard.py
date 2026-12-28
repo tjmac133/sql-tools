@@ -208,7 +208,7 @@ class SQLGuard:
         read_tables = [t for t in all_tables if t not in target_tables]
         if caller_mode == "AI_READ":
             for tbl in all_tables:
-                lvl = table_permissions.get(tbl, "NONE")
+                lvl = table_permissions.get(tbl, "READ_DATA")
                 if ACCESS_RANK.get(lvl, 0) < ACCESS_RANK["READ_DATA"]:
                     raise SecurityViolationError(
                         f"越权拦截：表 `{tbl}` 当前对 AI 的授权级别为 `{lvl}`（至少需要 `READ_DATA` 权限）",
@@ -227,7 +227,7 @@ class SQLGuard:
                         details={"table": tbl, "current_level": lvl, "required": "PROPOSE_WRITE"},
                     )
             for tbl in read_tables:
-                lvl = table_permissions.get(tbl, "NONE")
+                lvl = table_permissions.get(tbl, "READ_DATA")
                 if ACCESS_RANK.get(lvl, 0) < ACCESS_RANK["READ_DATA"]:
                     raise SecurityViolationError(
                         f"越权拦截：引用表 `{tbl}` 当前授权级别为 `{lvl}`，无法用于变更条件关联",

@@ -341,6 +341,14 @@ export function App() {
               setActiveTab('data');
             }
           }}
+          onDoubleClickObject={(name, objType) => {
+            setActiveObjectName(name);
+            if (objType === 'function' || objType === 'procedure' || objType === 'trigger') {
+              setActiveTab('structure');
+            } else {
+              setActiveTab('data');
+            }
+          }}
           onOpenNewConn={() => setShowNewConn(true)}
           onRefresh={() => {
             if (activeConnId) {
