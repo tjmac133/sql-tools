@@ -365,7 +365,7 @@ def get_object_schema(conn_id: str, object_name: str, database: Optional[str] = 
     tmap, cmap = system_db.get_permissions(conn_id)
     try:
         schema = get_connector(conn_rec).get_object_schema(object_name)
-        schema["access_level"] = tmap.get(object_name.lower(), "NONE")
+        schema["access_level"] = tmap.get(object_name.lower(), "READ_DATA")
         schema["column_policies"] = cmap.get(object_name.lower(), {})
         schema["virtual_relations"] = [
             r
@@ -390,10 +390,10 @@ def browse_data(
 ) -> Dict[str, Any]:
     conn_rec = _get_conn_or_404(conn_id, include_password=True, database=database)
     tmap, cmap = system_db.get_permissions(conn_id)
-    if ai_mask and tmap.get(object_name.lower(), "NONE") in ("NONE", "METADATA_ONLY"):
+    if ai_mask and tmap.get(object_name.lower(), "READ_DATA") in ("NONE", "METADATA_ONLY"):
         raise HTTPException(
             status_code=403,
-            detail=f"对象 `{object_name}` 对 AI 权限为 `{tmap.get(object_name.lower(), 'NONE')}`，AI 视角禁止读取数据",
+            detail=f"对象 `{object_name}` 对 AI 权限为 `{tmap.get(object_name.lower(), 'READ_DATA')}`，AI 视角禁止读取数据",
         )
     try:
         data = get_connector(conn_rec).browse_data(object_name, limit=limit, offset=offset, where=where, order_by=order_by)
