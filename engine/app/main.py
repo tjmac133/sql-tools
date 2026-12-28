@@ -337,13 +337,14 @@ def analyze_sql_hints(conn_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
                     }
                 )
 
-    # Pull relevant SAG2 knowledge tip for referenced tables
+    # Pull relevant database-scoped knowledge tip for referenced tables
     if ref_tables:
         try:
             sres = sag2_engine.search_multihop(" ".join(ref_tables), conn_id, max_hops=1, top_k=3, database=database)
             for ch in sres.get("evidence_chunks", []):
                 if ch.get("source_type") in ("business_rule", "data_profile"):
-                    snippet = " ".join(ch["content"].splitlines()[:3])[:160]
+                    raw_lines = [ln.strip() for ln in ch["content"].splitlines() if ln.strip() and not ln.strip().startswith("#")]
+                    snippet = re.sub(r"[*`]+", "", " ".join(raw_lines[:3]))[:160]
                     hints.append(
                         {
                             "severity": "tip",
@@ -817,7 +818,11 @@ def list_knowledge_docs(connection_id: Optional[str] = None) -> List[Dict[str, A
 def create_knowledge_doc(req: KnowledgeDocCreate) -> Dict[str, Any]:
     doc = system_db.upsert_knowledge_doc(req.model_dump())
     if req.connection_id:
-        sag2_engine.sync_connection_knowledge(req.connection_id)
+        target_db = next(
+            (t[3:].strip() for t in (req.tags or []) if isinstance(t, str) and t.lower().startswith("db:") and len(t) > 3),
+            None,
+        )
+        sag2_engine.sync_connection_knowledge(req.connection_id, database=target_db)
     return doc
 
 

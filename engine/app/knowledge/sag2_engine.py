@@ -494,6 +494,8 @@ class SAG2Engine:
         expected_profile_id = f"doc_auto_profile_{connection_id}_{_safe_filename(eff_db)}" if eff_db else ""
         tmap, _ = self.system_db.get_permissions(connection_id)
 
+        eff_db_low = (eff_db or "").lower()
+
         def _is_chunk_allowed(row: sqlite3.Row) -> bool:
             if row["source_type"] == "schema":
                 return tmap.get(row["source_ref"].lower(), "READ_DATA") != "NONE"
@@ -503,6 +505,18 @@ class SAG2Engine:
                 or str(row["source_ref"] or "").startswith(f"doc_auto_profile_{connection_id}_")
             ):
                 return str(row["source_ref"] or "") == expected_profile_id
+            # Strictly enforce database-level isolation for business_rule / approved_sql / feedback docs
+            if eff_db_low:
+                try:
+                    ents_low = [str(e).strip().lower() for e in json.loads(row["entities_json"] or "[]")]
+                except Exception:
+                    ents_low = []
+                db_tags = [e[3:] for e in ents_low if e.startswith("db:") and len(e) > 3]
+                if db_tags and eff_db_low not in db_tags:
+                    return False
+                m_db = re.search(r"适用数据库[：:]\s*`([^`]+)`", row["content"] or "")
+                if m_db and m_db.group(1).strip().lower() != eff_db_low:
+                    return False
             return True
 
         terms = extract_query_terms(query)
