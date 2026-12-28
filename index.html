@@ -4,6 +4,19 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>sql-tools — AI 数据库工作台</title>
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem('sql_tools_theme') || 'midnight';
+          var lightThemes = ['warm-paper', 'sunset-sand', 'eye-care-sage', 'daylight-clean'];
+          var mode = lightThemes.indexOf(t) !== -1 ? 'light' : 'dark';
+          var root = document.documentElement;
+          root.setAttribute('data-theme', t);
+          root.setAttribute('data-theme-mode', mode);
+          if (mode === 'light') root.classList.remove('dark');
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body class="bg-slate-950 text-slate-100 antialiased overflow-hidden">
     <div id="root"></div>

@@ -2,6 +2,396 @@
 @tailwind components;
 @tailwind utilities;
 
+/* =========================================================
+   Theme Tokens (RGB triplets so Tailwind /opacity works)
+   ========================================================= */
+
+/* 1. Midnight (Default Dark) */
+:root,
+:root[data-theme='midnight'] {
+  color-scheme: dark;
+  --c-slate-50: 248 250 252;
+  --c-slate-100: 241 245 249;
+  --c-slate-200: 226 232 240;
+  --c-slate-300: 203 213 225;
+  --c-slate-400: 148 163 184;
+  --c-slate-500: 100 116 139;
+  --c-slate-600: 71 85 105;
+  --c-slate-700: 51 65 85;
+  --c-slate-800: 30 41 59;
+  --c-slate-900: 15 23 42;
+  --c-slate-950: 2 6 23;
+
+  --c-sky-200: 186 230 253;
+  --c-sky-300: 125 211 252;
+  --c-sky-400: 56 189 248;
+  --c-sky-500: 14 165 233;
+  --c-sky-600: 2 132 199;
+  --c-sky-700: 3 105 161;
+
+  --c-emerald-200: 167 243 208;
+  --c-emerald-300: 110 231 183;
+  --c-emerald-400: 52 211 153;
+  --c-emerald-500: 16 185 129;
+  --c-emerald-600: 5 150 105;
+  --c-emerald-700: 4 120 87;
+
+  --c-amber-200: 253 230 138;
+  --c-amber-300: 252 211 77;
+  --c-amber-400: 251 191 36;
+  --c-amber-500: 245 158 11;
+  --c-amber-600: 217 119 6;
+  --c-amber-700: 180 83 9;
+
+  --c-rose-200: 254 205 211;
+  --c-rose-300: 253 164 175;
+  --c-rose-400: 251 113 133;
+  --c-rose-500: 244 63 94;
+  --c-rose-600: 225 29 72;
+  --c-rose-700: 190 18 60;
+
+  --c-indigo-200: 199 210 254;
+  --c-indigo-300: 165 180 252;
+  --c-indigo-400: 129 140 248;
+  --c-indigo-500: 99 102 241;
+  --c-indigo-600: 79 70 229;
+
+  --scroll-track: #0f172a;
+  --scroll-thumb: #334155;
+  --scroll-thumb-hover: #475569;
+
+  --sql-keyword: #60a5fa;
+  --sql-string: #34d399;
+  --sql-number: #fbbf24;
+  --sql-comment: #64748b;
+}
+
+/* 2. Warm Espresso (Warm Dark — Cozy Coffee + Amber Gold) */
+:root[data-theme='warm-espresso'] {
+  color-scheme: dark;
+  --c-slate-50: 253 249 243;
+  --c-slate-100: 251 245 236;
+  --c-slate-200: 239 229 216;
+  --c-slate-300: 221 208 190;
+  --c-slate-400: 184 166 144;
+  --c-slate-500: 147 128 107;
+  --c-slate-600: 112 95 78;
+  --c-slate-700: 76 63 51;
+  --c-slate-800: 49 40 32;
+  --c-slate-900: 34 28 23;
+  --c-slate-950: 22 18 15;
+
+  --c-sky-200: 253 230 138;
+  --c-sky-300: 252 211 77;
+  --c-sky-400: 251 191 36;
+  --c-sky-500: 245 158 11;
+  --c-sky-600: 217 119 6;
+  --c-sky-700: 180 83 9;
+
+  --c-emerald-200: 167 243 208;
+  --c-emerald-300: 110 231 183;
+  --c-emerald-400: 52 211 153;
+  --c-emerald-500: 16 185 129;
+  --c-emerald-600: 5 150 105;
+  --c-emerald-700: 4 120 87;
+
+  --c-amber-200: 254 215 170;
+  --c-amber-300: 253 186 116;
+  --c-amber-400: 251 146 60;
+  --c-amber-500: 249 115 22;
+  --c-amber-600: 234 88 12;
+  --c-amber-700: 194 65 12;
+
+  --c-rose-200: 254 205 211;
+  --c-rose-300: 253 164 175;
+  --c-rose-400: 251 113 133;
+  --c-rose-500: 244 63 94;
+  --c-rose-600: 225 29 72;
+  --c-rose-700: 190 18 60;
+
+  --c-indigo-200: 221 214 254;
+  --c-indigo-300: 196 181 253;
+  --c-indigo-400: 167 139 250;
+  --c-indigo-500: 139 92 246;
+  --c-indigo-600: 124 58 237;
+
+  --scroll-track: #221c17;
+  --scroll-thumb: #4c3f33;
+  --scroll-thumb-hover: #665545;
+
+  --sql-keyword: #fbbf24;
+  --sql-string: #6ee7b7;
+  --sql-number: #fdba74;
+  --sql-comment: #93806b;
+}
+
+/* 3. Warm Paper (Warm Light — Soft Parchment + Crisp Deep Espresso Ink) */
+:root[data-theme='warm-paper'] {
+  color-scheme: light;
+  --c-slate-50: 20 15 10;
+  --c-slate-100: 26 20 14;
+  --c-slate-200: 38 30 22;
+  --c-slate-300: 54 44 34;
+  --c-slate-400: 74 62 49;
+  --c-slate-500: 94 80 65;
+  --c-slate-600: 118 102 85;
+  --c-slate-700: 204 188 165;
+  --c-slate-800: 229 218 201;
+  --c-slate-900: 243 236 224;
+  --c-slate-950: 250 246 239;
+
+  --c-sky-200: 120 53 15;
+  --c-sky-300: 146 64 14;
+  --c-sky-400: 180 83 9;
+  --c-sky-500: 217 119 6;
+  --c-sky-600: 180 83 9;
+  --c-sky-700: 146 64 14;
+
+  --c-emerald-200: 6 78 59;
+  --c-emerald-300: 6 95 70;
+  --c-emerald-400: 4 120 87;
+  --c-emerald-500: 5 150 105;
+  --c-emerald-600: 4 120 87;
+  --c-emerald-700: 6 95 70;
+
+  --c-amber-200: 120 53 15;
+  --c-amber-300: 146 64 14;
+  --c-amber-400: 180 83 9;
+  --c-amber-500: 217 119 6;
+  --c-amber-600: 180 83 9;
+  --c-amber-700: 146 64 14;
+
+  --c-rose-200: 136 19 55;
+  --c-rose-300: 159 18 57;
+  --c-rose-400: 190 18 60;
+  --c-rose-500: 225 29 72;
+  --c-rose-600: 190 18 60;
+  --c-rose-700: 159 18 57;
+
+  --c-indigo-200: 49 46 129;
+  --c-indigo-300: 55 48 163;
+  --c-indigo-400: 67 56 202;
+  --c-indigo-500: 79 70 229;
+  --c-indigo-600: 67 56 202;
+
+  --scroll-track: #f3ece0;
+  --scroll-thumb: #cbb99f;
+  --scroll-thumb-hover: #b39d7f;
+
+  --sql-keyword: #9a3412;
+  --sql-string: #047857;
+  --sql-number: #b45309;
+  --sql-comment: #766655;
+}
+
+/* 4. Sunset Sand (Warm Light — Soft Apricot Cream + Burnt Terracotta) */
+:root[data-theme='sunset-sand'] {
+  color-scheme: light;
+  --c-slate-50: 26 16 11;
+  --c-slate-100: 35 22 16;
+  --c-slate-200: 48 32 24;
+  --c-slate-300: 66 46 36;
+  --c-slate-400: 88 64 52;
+  --c-slate-500: 110 84 70;
+  --c-slate-600: 132 104 88;
+  --c-slate-700: 214 188 166;
+  --c-slate-800: 235 217 200;
+  --c-slate-900: 247 235 223;
+  --c-slate-950: 253 247 241;
+
+  --c-sky-200: 124 45 18;
+  --c-sky-300: 154 52 18;
+  --c-sky-400: 194 65 12;
+  --c-sky-500: 234 88 12;
+  --c-sky-600: 194 65 12;
+  --c-sky-700: 154 52 18;
+
+  --c-emerald-200: 6 78 59;
+  --c-emerald-300: 6 95 70;
+  --c-emerald-400: 4 120 87;
+  --c-emerald-500: 5 150 105;
+  --c-emerald-600: 4 120 87;
+  --c-emerald-700: 6 95 70;
+
+  --c-amber-200: 120 53 15;
+  --c-amber-300: 146 64 14;
+  --c-amber-400: 180 83 9;
+  --c-amber-500: 217 119 6;
+  --c-amber-600: 180 83 9;
+  --c-amber-700: 146 64 14;
+
+  --c-rose-200: 136 19 55;
+  --c-rose-300: 159 18 57;
+  --c-rose-400: 190 18 60;
+  --c-rose-500: 225 29 72;
+  --c-rose-600: 190 18 60;
+  --c-rose-700: 159 18 57;
+
+  --c-indigo-200: 49 46 129;
+  --c-indigo-300: 55 48 163;
+  --c-indigo-400: 67 56 202;
+  --c-indigo-500: 79 70 229;
+  --c-indigo-600: 67 56 202;
+
+  --scroll-track: #f7ebdf;
+  --scroll-thumb: #d4b69c;
+  --scroll-thumb-hover: #bc987a;
+
+  --sql-keyword: #c2410c;
+  --sql-string: #047857;
+  --sql-number: #b45309;
+  --sql-comment: #846858;
+}
+
+/* 5. Eye-Care Sage (Soft Green Light — Gentle on Eyes + Deep Forest Ink) */
+:root[data-theme='eye-care-sage'] {
+  color-scheme: light;
+  --c-slate-50: 14 26 19;
+  --c-slate-100: 19 33 24;
+  --c-slate-200: 30 48 37;
+  --c-slate-300: 44 66 52;
+  --c-slate-400: 62 86 71;
+  --c-slate-500: 82 106 90;
+  --c-slate-600: 104 128 112;
+  --c-slate-700: 182 201 177;
+  --c-slate-800: 211 224 206;
+  --c-slate-900: 230 238 227;
+  --c-slate-950: 242 246 240;
+
+  --c-sky-200: 6 78 59;
+  --c-sky-300: 6 95 70;
+  --c-sky-400: 4 120 87;
+  --c-sky-500: 16 185 129;
+  --c-sky-600: 4 120 87;
+  --c-sky-700: 6 95 70;
+
+  --c-emerald-200: 6 78 59;
+  --c-emerald-300: 6 95 70;
+  --c-emerald-400: 4 120 87;
+  --c-emerald-500: 5 150 105;
+  --c-emerald-600: 4 120 87;
+  --c-emerald-700: 6 95 70;
+
+  --c-amber-200: 120 53 15;
+  --c-amber-300: 146 64 14;
+  --c-amber-400: 180 83 9;
+  --c-amber-500: 217 119 6;
+  --c-amber-600: 180 83 9;
+  --c-amber-700: 146 64 14;
+
+  --c-rose-200: 136 19 55;
+  --c-rose-300: 159 18 57;
+  --c-rose-400: 190 18 60;
+  --c-rose-500: 225 29 72;
+  --c-rose-600: 190 18 60;
+  --c-rose-700: 159 18 57;
+
+  --c-indigo-200: 49 46 129;
+  --c-indigo-300: 55 48 163;
+  --c-indigo-400: 67 56 202;
+  --c-indigo-500: 79 70 229;
+  --c-indigo-600: 67 56 202;
+
+  --scroll-track: #e6eee3;
+  --scroll-thumb: #b4c8af;
+  --scroll-thumb-hover: #96b090;
+
+  --sql-keyword: #047857;
+  --sql-string: #0369a1;
+  --sql-number: #b45309;
+  --sql-comment: #688070;
+}
+
+/* 6. Daylight Clean (Crisp Neutral Light + Ocean Blue Accent) */
+:root[data-theme='daylight-clean'] {
+  color-scheme: light;
+  --c-slate-50: 9 14 26;
+  --c-slate-100: 15 23 42;
+  --c-slate-200: 30 41 59;
+  --c-slate-300: 51 65 85;
+  --c-slate-400: 71 85 105;
+  --c-slate-500: 94 109 130;
+  --c-slate-600: 118 133 153;
+  --c-slate-700: 203 213 225;
+  --c-slate-800: 226 232 240;
+  --c-slate-900: 241 245 249;
+  --c-slate-950: 248 250 252;
+
+  --c-sky-200: 7 89 133;
+  --c-sky-300: 3 105 161;
+  --c-sky-400: 2 132 199;
+  --c-sky-500: 14 165 233;
+  --c-sky-600: 2 132 199;
+  --c-sky-700: 3 105 161;
+
+  --c-emerald-200: 6 78 59;
+  --c-emerald-300: 6 95 70;
+  --c-emerald-400: 4 120 87;
+  --c-emerald-500: 5 150 105;
+  --c-emerald-600: 4 120 87;
+  --c-emerald-700: 6 95 70;
+
+  --c-amber-200: 120 53 15;
+  --c-amber-300: 146 64 14;
+  --c-amber-400: 180 83 9;
+  --c-amber-500: 217 119 6;
+  --c-amber-600: 180 83 9;
+  --c-amber-700: 146 64 14;
+
+  --c-rose-200: 136 19 55;
+  --c-rose-300: 159 18 57;
+  --c-rose-400: 190 18 60;
+  --c-rose-500: 225 29 72;
+  --c-rose-600: 190 18 60;
+  --c-rose-700: 159 18 57;
+
+  --c-indigo-200: 49 46 129;
+  --c-indigo-300: 55 48 163;
+  --c-indigo-400: 67 56 202;
+  --c-indigo-500: 79 70 229;
+  --c-indigo-600: 67 56 202;
+
+  --scroll-track: #f1f5f9;
+  --scroll-thumb: #cbd5e1;
+  --scroll-thumb-hover: #94a3b8;
+
+  --sql-keyword: #0369a1;
+  --sql-string: #047857;
+  --sql-number: #b45309;
+  --sql-comment: #64748b;
+}
+
+/* =========================================================
+   Light Mode High-Contrast Legibility Safeguards
+   ========================================================= */
+/* Convert dark-mode headings/text (`text-white`) to crisp dark ink on light themes,
+   while preserving pure white text on solid accent buttons. */
+:root[data-theme-mode='light']
+  .text-white:not([class*='bg-sky-600']):not([class*='bg-sky-500']):not([class*='bg-emerald-600']):not([class*='bg-emerald-500']):not([class*='bg-rose-600']):not([class*='bg-rose-500']):not([class*='bg-amber-600']):not([class*='bg-amber-500']):not([class*='bg-indigo-600']):not([class*='bg-blue-600']) {
+  color: rgb(var(--c-slate-100));
+}
+
+:root[data-theme-mode='light']
+  .hover\:text-white:not([class*='bg-sky-600']):not([class*='bg-emerald-600']):not([class*='bg-rose-600']):not([class*='bg-amber-600']):hover {
+  color: rgb(var(--c-slate-100));
+}
+
+/* Ensure solid accent buttons always keep pure white label & icons */
+:root[data-theme-mode='light'] [class*='bg-sky-600'].text-white,
+:root[data-theme-mode='light'] [class*='bg-emerald-600'].text-white,
+:root[data-theme-mode='light'] [class*='bg-rose-600'].text-white,
+:root[data-theme-mode='light'] [class*='bg-amber-600'].text-white,
+:root[data-theme-mode='light'] [class*='bg-indigo-600'].text-white {
+  color: #ffffff;
+}
+
+/* Keep modal backdrop dark translucent rather than tinted */
+:root[data-theme-mode='light'] input::placeholder,
+:root[data-theme-mode='light'] textarea::placeholder {
+  color: rgb(var(--c-slate-500));
+  opacity: 0.85;
+}
+
 @layer base {
   html,
   body,
@@ -17,28 +407,28 @@
     height: 8px;
   }
   ::-webkit-scrollbar-track {
-    background: #0f172a;
+    background: var(--scroll-track);
   }
   ::-webkit-scrollbar-thumb {
-    background: #334155;
+    background: var(--scroll-thumb);
     border-radius: 4px;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background: #475569;
+    background: var(--scroll-thumb-hover);
   }
 }
 
 .sql-highlight-keyword {
-  color: #60a5fa;
+  color: var(--sql-keyword);
   font-weight: 600;
 }
 .sql-highlight-string {
-  color: #34d399;
+  color: var(--sql-string);
 }
 .sql-highlight-number {
-  color: #fbbf24;
+  color: var(--sql-number);
 }
 .sql-highlight-comment {
-  color: #64748b;
+  color: var(--sql-comment);
   font-style: italic;
 }

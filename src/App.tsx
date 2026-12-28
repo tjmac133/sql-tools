@@ -13,6 +13,7 @@ import {
 import { api } from './lib/api';
 import { devLaunchCommand } from './lib/desktopBridge';
 import { downloadTextFile, pickSqlFile, quoteSqlIdent } from './lib/fileUtils';
+import { applyTheme, getSavedTheme, type ThemeId } from './lib/themes';
 import type { ConnectionRecord, MutationProposal, ObjectSummary } from './lib/types';
 import { AiCopilotDrawer } from './components/AiCopilotDrawer';
 import { AppLogo } from './components/AppLogo';
@@ -27,6 +28,7 @@ import { Sag2KnowledgeTab } from './components/Sag2KnowledgeTab';
 import { SidebarTree } from './components/SidebarTree';
 import { SqlEditorTab } from './components/SqlEditorTab';
 import { StructureErTab } from './components/StructureErTab';
+import { ThemePicker } from './components/ThemePicker';
 
 type MainTab = 'data' | 'sql' | 'structure' | 'permissions' | 'sag2' | 'reviews';
 
@@ -54,8 +56,13 @@ export function App() {
   const [showCopilot, setShowCopilot] = useState(true);
   const [showNewConn, setShowNewConn] = useState(false);
   const [showLlmModal, setShowLlmModal] = useState(false);
+  const [themeId, setThemeId] = useState<ThemeId>(() => getSavedTheme());
   const [engineOk, setEngineOk] = useState<boolean | null>(null);
   const [toastMsg, setToastMsg] = useState('');
+
+  useEffect(() => {
+    applyTheme(themeId);
+  }, [themeId]);
 
   const notify = (msg: string) => {
     setToastMsg(msg);
@@ -423,6 +430,13 @@ export function App() {
         </nav>
 
         <div className="flex items-center gap-1.5">
+          <ThemePicker
+            themeId={themeId}
+            onChangeTheme={(nextId) => {
+              const def = applyTheme(nextId);
+              setThemeId(def.id);
+            }}
+          />
           <IconButton
             tooltip="模型供应商配置"
             tooltipAlign="right"
