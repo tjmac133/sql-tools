@@ -385,6 +385,10 @@ export function App() {
               defaultConnId={activeConnId}
               defaultDatabase={activeDatabase}
               incomingTab={incomingSqlTab}
+              onSyncActiveContext={(connId, db) => {
+                if (connId && connId !== activeConnId) setActiveConnId(connId);
+                if (db !== activeDatabase) setActiveDatabase(db);
+              }}
               onProposalCreated={openProposalInReview}
             />
           </div>

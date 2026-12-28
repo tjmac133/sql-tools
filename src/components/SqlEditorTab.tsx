@@ -26,6 +26,7 @@ interface Props {
   defaultConnId: string;
   defaultDatabase: string;
   incomingTab?: { sql: string; connectionId: string; title?: string; nonce: number } | null;
+  onSyncActiveContext?: (connId: string, database: string) => void;
   onProposalCreated: (prop: MutationProposal) => void;
 }
 
@@ -35,6 +36,7 @@ export const SqlEditorTab: React.FC<Props> = ({
   defaultConnId,
   defaultDatabase,
   incomingTab,
+  onSyncActiveContext,
   onProposalCreated,
 }) => {
   const [tabCounter, setTabCounter] = useState(2);
@@ -58,12 +60,21 @@ export const SqlEditorTab: React.FC<Props> = ({
   const [metaError, setMetaError] = useState('');
   const [liveHints, setLiveHints] = useState<SqlHintItem[]>([]);
 
+  // Keep active SQL tab synchronized whenever Sidebar Tree switches connection or database
   useEffect(() => {
     if (!defaultConnId) return;
     setTabs((prev) =>
-      prev.map((t) =>
-        t.connectionId ? (t.database ? t : { ...t, database: defaultDatabase }) : { ...t, connectionId: defaultConnId, database: defaultDatabase }
-      )
+      prev.map((t) => {
+        if (t.id === activeTabId) {
+          if (t.connectionId === defaultConnId && t.database === defaultDatabase) return t;
+          return { ...t, connectionId: defaultConnId, database: defaultDatabase, error: '' };
+        }
+        return t.connectionId
+          ? t.database
+            ? t
+            : { ...t, database: defaultDatabase }
+          : { ...t, connectionId: defaultConnId, database: defaultDatabase };
+      })
     );
   }, [defaultConnId, defaultDatabase]);
 
@@ -243,7 +254,12 @@ export const SqlEditorTab: React.FC<Props> = ({
           return (
             <div
               key={t.id}
-              onClick={() => setActiveTabId(t.id)}
+              onClick={() => {
+                setActiveTabId(t.id);
+                if (t.connectionId) {
+                  onSyncActiveContext?.(t.connectionId, t.database || '');
+                }
+              }}
               className={`group flex items-center gap-1.5 px-3 py-1.5 rounded-t-md border-t border-x text-xs cursor-pointer transition select-none shrink-0 ${
                 isAct
                   ? 'bg-slate-950 border-slate-700 text-white font-medium'
@@ -294,7 +310,9 @@ export const SqlEditorTab: React.FC<Props> = ({
                 onChange={(e) => {
                   const nextCid = e.target.value;
                   const nextDbs = databasesByConn[nextCid] || [];
-                  patchTab(activeTab.id, { connectionId: nextCid, database: nextDbs[0] || '', error: '' });
+                  const nextDb = nextDbs[0] || '';
+                  patchTab(activeTab.id, { connectionId: nextCid, database: nextDb, error: '' });
+                  onSyncActiveContext?.(nextCid, nextDb);
                 }}
                 className="bg-transparent text-xs text-white outline-none max-w-[180px]"
                 title="切换当前查询页使用的数据库连接"
@@ -314,7 +332,11 @@ export const SqlEditorTab: React.FC<Props> = ({
                 <span className="text-[10px] text-slate-500">库:</span>
                 <select
                   value={activeDbName}
-                  onChange={(e) => patchTab(activeTab.id, { database: e.target.value, error: '' })}
+                  onChange={(e) => {
+                    const nextDb = e.target.value;
+                    patchTab(activeTab.id, { database: nextDb, error: '' });
+                    onSyncActiveContext?.(activeConnId, nextDb);
+                  }}
                   className="bg-transparent text-xs font-mono text-emerald-300 outline-none max-w-[150px]"
                   title="切换该连接下的目标数据库"
                 >
