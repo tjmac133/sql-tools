@@ -25,8 +25,26 @@ AGENT_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "inspect_table_schema",
+            "description": "查看当前数据库中 1~6 张指定表的完整字段结构、数据类型、主键、索引、物理外键以及表/字段中文注释（不读取表内行数据）。写 SQL 前如果不确定字段名或类型，必须先调用此工具核查。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "tables": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "要查看结构的表名列表（来自当前库表目录，最多 6 张）",
+                    }
+                },
+                "required": ["tables"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "search_sag2_knowledge",
-            "description": "使用 Zleap SAG2 多跳检索引擎搜索已授权的表结构、虚拟外键、枚举字典和业务口径文档。",
+            "description": "搜索当前数据库的本地知识库（表结构、外键关系、业务口径、正例学习与纠偏规则）。",
             "parameters": {
                 "type": "object",
                 "properties": {"query": {"type": "string", "description": "中文或 SQL 关键词查询"}},
@@ -38,7 +56,7 @@ AGENT_TOOLS = [
         "type": "function",
         "function": {
             "name": "execute_authorized_readonly_query",
-            "description": "在当前数据库连接上执行只读 SELECT 查询（经过授权拦截和敏感字段本地脱敏）。严禁写操作。",
+            "description": "在当前数据库上执行单条只读 SELECT 查询并验证 SQL 是否可执行（经过授权拦截和敏感字段脱敏，返回给上下文最多 20 行）。严禁写操作。",
             "parameters": {
                 "type": "object",
                 "properties": {"sql": {"type": "string", "description": "单条只读 SELECT SQL"}},
@@ -66,7 +84,7 @@ AGENT_TOOLS = [
         "type": "function",
         "function": {
             "name": "build_database_data_knowledge",
-            "description": "扫描当前数据库连接中所有已授权表的真实数据分布、枚举值、索引和脱敏样本行，自动沉淀到 SAG2 数据知识库，用于后续精准写 SQL 与 SQL 性能优化。",
+            "description": "采集当前数据库的表结构、字段、索引与表关系元数据（不含行数据），更新当前库本地知识库。",
             "parameters": {"type": "object", "properties": {}},
         },
     },
@@ -78,6 +96,56 @@ class CopilotAgent:
         self.system_db = system_db
         self.sag2_engine = sag2_engine
         self.dry_run_engine = dry_run_engine
+
+    def _run_inspect_schema_tool(
+        self,
+        connection_id: str,
+        tables: List[str],
+        database: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        conn_rec = self.system_db.get_connection(connection_id, include_password=True)
+        if not conn_rec:
+            return {"ok": False, "error": "连接不存在"}
+        eff_conn = dict(conn_rec)
+        if database:
+            eff_conn["database_name"] = database
+        tmap, cmap = self.system_db.get_permissions(connection_id)
+        connector = get_connector(eff_conn)
+        results: List[Dict[str, Any]] = []
+        for raw_t in (tables or [])[:6]:
+            tname = str(raw_t).strip().strip('"').strip("`")
+            if not tname:
+                continue
+            if tmap.get(tname.lower(), "READ_DATA") == "NONE":
+                results.append({"table": tname, "error": "该表已被设为 NONE 禁止 AI 访问"})
+                continue
+            try:
+                sc = connector.get_object_schema(tname)
+                t_cpol = cmap.get(tname.lower(), {})
+                cols = [
+                    {
+                        "name": c["name"],
+                        "type": c.get("data_type", ""),
+                        "pk": bool(c.get("primary_key")),
+                        "nullable": bool(c.get("nullable", True)),
+                        "comment": c.get("comment") or "",
+                    }
+                    for c in sc.get("columns", [])[:50]
+                    if t_cpol.get(c["name"].lower(), {}).get("policy", "PLAIN") != "BLOCK"
+                ]
+                results.append(
+                    {
+                        "table": sc.get("name", tname),
+                        "comment": sc.get("comment") or "",
+                        "tablespace": sc.get("tablespace") or "",
+                        "columns": cols,
+                        "indexes": sc.get("indexes", [])[:10],
+                        "foreign_keys": sc.get("foreign_keys", [])[:15],
+                    }
+                )
+            except Exception as e:
+                results.append({"table": tname, "error": str(e)})
+        return {"ok": True, "database": eff_conn.get("database_name") or "", "db_type": eff_conn.get("db_type"), "schemas": results}
 
     def _run_readonly_tool(self, connection_id: str, sql: str, database: Optional[str] = None) -> Dict[str, Any]:
         conn_rec = self.system_db.get_connection(connection_id, include_password=True)
@@ -339,15 +407,20 @@ class CopilotAgent:
             pass
 
         active_db_label = database or "当前默认库"
+        conn_meta = self.system_db.get_connection(connection_id, include_password=False)
+        db_dialect = (conn_meta.get("db_type") if conn_meta else "sql") or "sql"
         messages: List[Dict[str, Any]] = [
             {
                 "role": "system",
                 "content": (
-                    f"你是 sql-tools 内置数据库 AI 助手，当前操作的唯一目标数据库为 `{active_db_label}`（严禁跨库引用或猜测其他数据库的表和字段）：\n"
-                    "1. 下方知识库提供当前数据库的**表目录、表结构、字段、索引、表关系**以及人工标记的**[正例学习] / [纠偏规则]**（不含表内行数据）；请优先复用正例写法、严格遵守纠偏规则，依据真实表名与字段名编写准确 SQL（使用 ```sql 代码块输出）。\n"
-                    "2. 若需查看具体行数据、枚举值或统计结果，可调用 `execute_authorized_readonly_query` 按需单独查询（返回给上下文的数据受行数与字符上限限制）。\n"
-                    "3. 你没有任何直接写库权限，遇到修改/更新/删除/建表请求时，必须先只读查清目标数据，再调用 `propose_data_modification` 提交人工审核提案。\n"
-                    + (f"4. {missing_comment_tip}\n" if missing_comment_tip else "")
+                    f"你是资深数据库架构师与 sql-tools AI 助手。当前唯一目标数据库：`{active_db_label}`，数据库方言：`{db_dialect}`（严禁跨库引用或臆造不存在的表和字段）。\n"
+                    "编写 SQL 时必须严格执行以下 4 步闭环：\n"
+                    "1. 【定位真实表】：先对照下方「当前库表目录总览」与「知识库证据」（优先复用 `[正例学习]`、严格遵守 `[纠偏规则]`），挑选最相关的 1~4 张真实表。\n"
+                    "2. 【核查精确字段】：若未看到目标表的完整字段名/数据类型/注释，**必须先调用 `inspect_table_schema`** 查看精确字段与外键关系，绝不凭空猜测字段名或数据类型。\n"
+                    "3. 【试跑自检纠错】：对于查询/统计需求，写出 SQL 后**务必先调用 `execute_authorized_readonly_query` 试运行验证**（带合理 LIMIT）；若执行报错（如字段不存在、方言函数/类型不匹配）或结果异常，请根据真实错误信息**立即修正并重新验证**，直到运行成功。\n"
+                    "4. 【安全写库护栏】：你没有任何直接写库权限；遇到修改/删除/建表需求时，先只读查清目标数据，再调用 `propose_data_modification` 提交人工审核提案。\n"
+                    "最终回复请简明说明业务口径与关联逻辑，并将已验证可执行的 SQL 放入 ```sql 代码块中。\n"
+                    + (f"提示：{missing_comment_tip}\n" if missing_comment_tip else "")
                     + f"{table_dir_text}\n\n### 检索命中的详细表结构与规则\n{context_text}"
                 ),
             }
@@ -382,7 +455,7 @@ class CopilotAgent:
         final_reply = ""
         use_tools = True
 
-        for _ in range(4):
+        for _ in range(6):
             payload: Dict[str, Any] = {
                 "model": llm["model"],
                 "temperature": llm.get("temperature", 0.1),
@@ -414,7 +487,9 @@ class CopilotAgent:
             for tc in tool_calls:
                 fn_name = tc["function"]["name"]
                 args = json.loads(tc["function"].get("arguments") or "{}")
-                if fn_name == "search_sag2_knowledge":
+                if fn_name == "inspect_table_schema":
+                    out = self._run_inspect_schema_tool(connection_id, args.get("tables") or [], database=database)
+                elif fn_name == "search_sag2_knowledge":
                     out = self.sag2_engine.search_multihop(args.get("query", message), connection_id, max_hops=2, top_k=5, database=database)
                 elif fn_name == "execute_authorized_readonly_query":
                     out = self._run_readonly_tool(connection_id, args.get("sql", ""), database=database)
@@ -524,7 +599,7 @@ class CopilotAgent:
         blocked_events: List[Dict[str, Any]] = []
         final_reply = ""
 
-        for _ in range(4):
+        for _ in range(6):
             with httpx.Client(http2=False, timeout=httpx.Timeout(90.0, connect=15.0)) as client:
                 resp = client.post(
                     url,
@@ -553,7 +628,9 @@ class CopilotAgent:
             for tu in tool_uses:
                 fn = tu["name"]
                 args = tu.get("input") or {}
-                if fn == "search_sag2_knowledge":
+                if fn == "inspect_table_schema":
+                    tool_out = self._run_inspect_schema_tool(connection_id, args.get("tables") or [], database=database)
+                elif fn == "search_sag2_knowledge":
                     out = self.sag2_engine.search_multihop(
                         args.get("query", message), connection_id, max_hops=2, top_k=5, database=database
                     )
