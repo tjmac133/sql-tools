@@ -212,9 +212,13 @@ export const SqlCodeEditor: React.FC<SqlCodeEditorProps> = ({
 
   useEffect(() => {
     if (!showSuggest || !listRef.current) return;
-    const activeBtn = listRef.current.querySelector(`[data-suggest-idx="${selectedIdx}"]`) as HTMLElement | null;
+    const container = listRef.current;
+    const activeBtn = container.querySelector(`[data-suggest-idx="${selectedIdx}"]`) as HTMLElement | null;
     if (activeBtn) {
-      activeBtn.scrollIntoView({ block: 'nearest' });
+      const top = activeBtn.offsetTop;
+      const bottom = top + activeBtn.offsetHeight;
+      if (top < container.scrollTop) container.scrollTop = top;
+      else if (bottom > container.scrollTop + container.clientHeight) container.scrollTop = bottom - container.clientHeight;
     }
   }, [selectedIdx, showSuggest]);
 

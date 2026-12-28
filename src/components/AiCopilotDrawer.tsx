@@ -119,7 +119,7 @@ export const AiCopilotDrawer: React.FC<Props> = ({
   const [correctionText, setCorrectionText] = useState('');
   const [submittingFbIdx, setSubmittingFbIdx] = useState<number | null>(null);
   const [copiedScriptKey, setCopiedScriptKey] = useState<string | null>(null);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const messagesListRef = useRef<HTMLDivElement>(null);
 
   const copyScript = (key: string, code: string) => {
     navigator.clipboard?.writeText(code).catch(() => {});
@@ -141,9 +141,12 @@ export const AiCopilotDrawer: React.FC<Props> = ({
     }
   }, [sessions]);
 
-  // Auto-scroll to latest message
+  // Scroll ONLY the messages container (never use scrollIntoView, which scrolls overflow-hidden ancestors!)
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const el = messagesListRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
   }, [activeSession?.messages.length, loading, activeSessionId]);
 
   const handleNewChat = () => {
@@ -435,7 +438,7 @@ export const AiCopilotDrawer: React.FC<Props> = ({
       )}
 
       {/* Messages */}
-      <div className="flex-1 overflow-y-auto p-3 space-y-3">
+      <div ref={messagesListRef} className="flex-1 overflow-y-auto p-3 space-y-3">
         {messages.map((m, idx) => (
           <div key={idx} className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
             <div
@@ -657,7 +660,6 @@ export const AiCopilotDrawer: React.FC<Props> = ({
             ))}
           </div>
         )}
-        <div ref={messagesEndRef} />
       </div>
 
       {/* Multi-line Input (Enter to send, Shift+Enter for newline) */}

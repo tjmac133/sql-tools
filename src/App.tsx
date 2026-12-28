@@ -174,6 +174,27 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  // Adapt sidebar & copilot widths automatically when window resizes so main workspace never gets squeezed
+  useEffect(() => {
+    const clampPanes = () => {
+      const vw = window.innerWidth;
+      const minMain = 420;
+      const availForPanels = Math.max(0, vw - minMain);
+      if (showSidebar && showCopilot && sidebarWidth + copilotWidth > availForPanels) {
+        const ratio = availForPanels / (sidebarWidth + copilotWidth);
+        setSidebarWidth(Math.max(190, Math.floor(sidebarWidth * ratio)));
+        setCopilotWidth(Math.max(260, Math.floor(copilotWidth * ratio)));
+      } else if (showSidebar && !showCopilot && sidebarWidth > availForPanels) {
+        setSidebarWidth(Math.max(190, availForPanels));
+      } else if (!showSidebar && showCopilot && copilotWidth > availForPanels) {
+        setCopilotWidth(Math.max(260, availForPanels));
+      }
+    };
+    clampPanes();
+    window.addEventListener('resize', clampPanes);
+    return () => window.removeEventListener('resize', clampPanes);
+  }, [showSidebar, showCopilot]);
+
   const startResize = (side: 'sidebar' | 'copilot', e: React.MouseEvent) => {
     e.preventDefault();
     const startX = e.clientX;
@@ -183,12 +204,15 @@ export function App() {
 
     const onMove = (ev: MouseEvent) => {
       const dx = ev.clientX - startX;
+      const vw = window.innerWidth;
       if (side === 'sidebar') {
-        const next = Math.max(200, Math.min(480, startW + dx));
+        const maxAllowed = Math.min(480, Math.max(200, vw - (showCopilot ? copilotWidth : 0) - 400));
+        const next = Math.max(190, Math.min(maxAllowed, startW + dx));
         setSidebarWidth(next);
         localStorage.setItem('sql_tools_sidebar_w', String(next));
       } else {
-        const next = Math.max(300, Math.min(620, startW - dx));
+        const maxAllowed = Math.min(620, Math.max(260, vw - (showSidebar ? sidebarWidth : 0) - 400));
+        const next = Math.max(260, Math.min(maxAllowed, startW - dx));
         setCopilotWidth(next);
         localStorage.setItem('sql_tools_copilot_w', String(next));
       }
@@ -309,15 +333,15 @@ export function App() {
       : 'border-b-emerald-500/50';
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-slate-950 text-slate-100 overflow-hidden">
+    <div className="h-screen w-screen flex flex-col bg-slate-950 text-slate-100 [overflow:clip]">
       {/* Top Toolbar */}
-      <header className={`h-11 shrink-0 bg-slate-900 border-b-2 ${envRibbon} px-4 flex items-center justify-between gap-3`}>
-        <div className="flex items-center gap-2.5 min-w-0">
+      <header className={`min-h-[48px] py-1.5 shrink-0 relative z-20 bg-slate-900 border-b-2 ${envRibbon} px-3 flex items-center justify-between gap-2`}>
+        <div className="flex items-center gap-2 min-w-0 shrink">
           <IconButton
             tooltip={showSidebar ? '收起连接导航 (⌘/Ctrl+B)' : '展开连接导航 (⌘/Ctrl+B)'}
             tooltipAlign="left"
             onClick={() => setShowSidebar((v) => !v)}
-            className={`p-1.5 rounded-md border ${
+            className={`p-1.5 rounded-md border shrink-0 ${
               showSidebar
                 ? 'border-slate-700 bg-slate-800/70 text-slate-200'
                 : 'border-slate-800 text-slate-400 hover:text-white hover:bg-slate-800'
@@ -325,17 +349,17 @@ export function App() {
           >
             <PanelLeft className="w-4 h-4" />
           </IconButton>
-          <div className="flex items-center gap-2 font-bold text-sm text-white" title="sql-tools — AI 数据库安全工作台">
-            <AppLogo size={26} />
-            <div className="flex flex-col leading-none">
+          <div className="flex items-center gap-2 font-bold text-sm text-white shrink-0" title="sql-tools — AI 数据库安全工作台">
+            <AppLogo size={24} />
+            <div className="hidden sm:flex flex-col leading-none">
               <span className="tracking-tight">sql-tools</span>
               <span className="text-[9px] font-normal text-sky-400/90 mt-0.5">AI DB Workbench</span>
             </div>
           </div>
           {activeConn && (
-            <div className="hidden md:flex items-center gap-1.5 text-xs text-slate-300 border-l border-slate-700 pl-2.5">
+            <div className="hidden lg:flex items-center gap-1.5 text-xs text-slate-300 border-l border-slate-700 pl-2 min-w-0">
               <EnvBadge env={activeConn.env_tag} />
-              <span className="truncate max-w-[140px]">{activeConn.name}</span>
+              <span className="truncate max-w-[130px]">{activeConn.name}</span>
             </div>
           )}
           <span
@@ -347,7 +371,7 @@ export function App() {
         </div>
 
         {/* Center Main Navigation Tabs (Icon-only with hover tooltips) */}
-        <nav className="flex items-center gap-1">
+        <nav className="flex items-center gap-1 shrink-0">
           {[
             { id: 'data', label: '数据与剖析', icon: Table2 },
             { id: 'sql', label: 'SQL 工作台', icon: Code2 },
@@ -399,7 +423,7 @@ export function App() {
       </header>
 
       {/* Main 3-column resizable desktop workspace */}
-      <div className="flex-1 flex min-h-0 overflow-hidden">
+      <div className="flex-1 flex min-h-0 [overflow:clip]">
         {showSidebar && (
           <>
             <SidebarTree

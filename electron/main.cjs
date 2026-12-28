@@ -113,8 +113,8 @@ async function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 900,
-    minWidth: 1100,
-    minHeight: 700,
+    minWidth: 900,
+    minHeight: 620,
     title: 'sql-tools — AI 数据库工作台',
     backgroundColor: '#020617',
     webPreferences: {
