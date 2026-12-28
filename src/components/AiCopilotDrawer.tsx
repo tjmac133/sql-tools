@@ -90,6 +90,7 @@ interface Props {
   database?: string;
   onInspectProposal: (prop: MutationProposal) => void;
   onProposalCreated: () => void;
+  onKnowledgeUpdated?: () => void;
   onOpenSqlInNewTab: (sql: string, connectionId: string, title?: string) => void;
 }
 
@@ -98,6 +99,7 @@ export const AiCopilotDrawer: React.FC<Props> = ({
   database,
   onInspectProposal,
   onProposalCreated,
+  onKnowledgeUpdated,
   onOpenSqlInNewTab,
 }) => {
   const [sessions, setSessions] = useState<ChatSession[]>(() => loadSessionsFromStorage(connId, database));
@@ -213,6 +215,9 @@ export const AiCopilotDrawer: React.FC<Props> = ({
       if (res.proposals && res.proposals.length > 0) {
         onProposalCreated();
       }
+      if (msg.includes('知识') || msg.includes('学习')) {
+        onKnowledgeUpdated?.();
+      }
     } catch (e) {
       const errMsg: MessageItem = {
         role: 'assistant',
@@ -272,6 +277,7 @@ export const AiCopilotDrawer: React.FC<Props> = ({
       );
       setBadFeedbackIdx(null);
       setCorrectionText('');
+      onKnowledgeUpdated?.();
     } catch {
       // ignore transient error
     } finally {

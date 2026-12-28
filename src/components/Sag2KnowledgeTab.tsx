@@ -28,6 +28,7 @@ import { IconButton } from './IconButton';
 interface Props {
   connId: string;
   database?: string;
+  refreshNonce?: number;
 }
 
 const DOC_TYPE_META: Record<string, { label: string; badgeClass: string }> = {
@@ -190,7 +191,7 @@ const MarkdownContent: React.FC<{ content: string }> = ({ content }) => {
   );
 };
 
-export const Sag2KnowledgeTab: React.FC<Props> = ({ connId, database }) => {
+export const Sag2KnowledgeTab: React.FC<Props> = ({ connId, database, refreshNonce = 0 }) => {
   const [docs, setDocs] = useState<KnowledgeDoc[]>([]);
   const [stats, setStats] = useState<{
     backend_mode: string;
@@ -224,7 +225,7 @@ export const Sag2KnowledgeTab: React.FC<Props> = ({ connId, database }) => {
 
   useEffect(() => {
     load();
-  }, [connId, database]);
+  }, [connId, database, refreshNonce]);
 
   const handleSync = async () => {
     setSyncing(true);
@@ -255,6 +256,10 @@ export const Sag2KnowledgeTab: React.FC<Props> = ({ connId, database }) => {
         kind: 'success',
         text: `已为数据库${database ? ` [${database}]` : ''} 建立本地知识库：分析 ${res.learned_tables.length} 张表${llmNote}（耗时 ${formatDuration(res.latency_ms)}）`,
       });
+      setDocKeyword('');
+      if (res.doc?.id) {
+        setExpandedDocId(res.doc.id);
+      }
       await load();
     } catch (e) {
       setBanner({ kind: 'error', text: `构建失败: ${(e as Error).message}` });
@@ -310,9 +315,13 @@ export const Sag2KnowledgeTab: React.FC<Props> = ({ connId, database }) => {
     return docs.filter((d) => {
       if (docFilter === 'current_db' && database) {
         const dbLow = database.toLowerCase();
+        const dbTag = `db:${dbLow}`;
         const matchDb =
           d.title.toLowerCase().includes(dbLow) ||
-          d.tags.some((t) => t.toLowerCase() === dbLow) ||
+          d.tags.some((t) => {
+            const tl = t.toLowerCase();
+            return tl === dbLow || tl === dbTag;
+          }) ||
           d.content.toLowerCase().includes(`/ ${dbLow}`);
         if (!matchDb) return false;
       } else if (docFilter !== 'all' && docFilter !== 'current_db') {

@@ -38,6 +38,7 @@ export function App() {
   const [activeObjectName, setActiveObjectName] = useState('');
   const [activeTab, setActiveTab] = useState<MainTab>('sql');
   const [pendingCount, setPendingCount] = useState(0);
+  const [knowledgeRefreshNonce, setKnowledgeRefreshNonce] = useState(0);
   const [selectedProposalId, setSelectedProposalId] = useState<string | null>(null);
   const [incomingSqlTab, setIncomingSqlTab] = useState<{ sql: string; connectionId: string; title?: string; nonce: number } | null>(null);
   const [showCopilot, setShowCopilot] = useState(true);
@@ -210,7 +211,9 @@ export function App() {
         setActiveConnId(conn.id);
         if (db) setActiveDatabase(db);
         setActiveTab('sag2');
+        notify(`正在为 [${db || conn.name}] 构建本地知识库...`);
         const res = await api.buildKnowledgeFromDB(conn.id, db);
+        setKnowledgeRefreshNonce((n) => n + 1);
         notify(`已为 [${db || conn.name}] 建立本地知识库（分析 ${res.learned_tables.length} 张表）`);
       } else if ((type === 'truncate_table' || type === 'drop_table') && objectName) {
         const qn = quoteSqlIdent(objectName, conn.db_type);
@@ -396,7 +399,13 @@ export function App() {
           {activeTab === 'permissions' && (
             <PermissionsMatrixTab connId={activeConnId} database={activeDatabase} onSaved={() => loadObjects(activeConnId, activeDatabase)} />
           )}
-          {activeTab === 'sag2' && <Sag2KnowledgeTab connId={activeConnId} database={activeDatabase} />}
+          {activeTab === 'sag2' && (
+            <Sag2KnowledgeTab
+              connId={activeConnId}
+              database={activeDatabase}
+              refreshNonce={knowledgeRefreshNonce}
+            />
+          )}
           {activeTab === 'reviews' && (
             <ReviewAuditCenterTab
               connId={activeConnId}
@@ -412,6 +421,7 @@ export function App() {
             database={activeDatabase}
             onInspectProposal={openProposalInReview}
             onProposalCreated={refreshHealth}
+            onKnowledgeUpdated={() => setKnowledgeRefreshNonce((n) => n + 1)}
             onOpenSqlInNewTab={openSqlInNewTab}
           />
         )}
