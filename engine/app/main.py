@@ -1007,6 +1007,14 @@ LLM_PROVIDER_PRESETS: List[Dict[str, Any]] = [
         "requires_key": True,
     },
     {
+        "provider_type": "minimax",
+        "label": "MiniMax (稀宇科技)",
+        "api_format": "openai",
+        "base_url": "https://api.minimaxi.com/v1",
+        "models": ["MiniMax-M1", "MiniMax-Text-01", "abab6.5s-chat"],
+        "requires_key": True,
+    },
+    {
         "provider_type": "ollama",
         "label": "本地 Ollama",
         "api_format": "openai",

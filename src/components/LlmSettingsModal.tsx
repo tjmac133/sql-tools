@@ -254,22 +254,21 @@ export const LlmSettingsModal: React.FC<Props> = ({ onClose, onSaved }) => {
           {/* Right: Mainstream Presets + Custom Form */}
           <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
             <div>
-              <div className="text-slate-400 mb-1.5">选择主流模型供应商模板（可任意修改自定义）：</div>
-              <div className="flex flex-wrap gap-1.5">
+              <label className="text-slate-400 block mb-1">选择主流模型供应商模板（可任意修改自定义）</label>
+              <select
+                value={providerType}
+                onChange={(e) => {
+                  const found = presets.find((pr) => pr.provider_type === e.target.value);
+                  if (found) applyPreset(found);
+                }}
+                className="w-full bg-slate-950 border border-slate-700 focus:border-sky-500 rounded px-3 py-2 text-xs text-white outline-none"
+              >
                 {presets.map((pr) => (
-                  <button
-                    key={pr.provider_type}
-                    onClick={() => applyPreset(pr)}
-                    className={`px-2.5 py-1 rounded border text-[11px] transition ${
-                      providerType === pr.provider_type
-                        ? 'bg-sky-600 text-white border-sky-500'
-                        : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-600'
-                    }`}
-                  >
+                  <option key={pr.provider_type} value={pr.provider_type} className="bg-slate-900 text-white">
                     {pr.label}
-                  </button>
+                  </option>
                 ))}
-              </div>
+              </select>
             </div>
 
             <label className="flex items-center gap-2 cursor-pointer text-slate-200">
