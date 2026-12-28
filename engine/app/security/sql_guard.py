@@ -138,12 +138,13 @@ class SQLGuard:
                 tname = m.group(1).lower() if m else ""
                 if caller_mode == "AI_READ":
                     raise SecurityViolationError("AI 只读模式禁止执行 TRUNCATE 写操作", code="WRITE_NOT_ALLOWED")
-                lvl = table_permissions.get(tname, "NONE")
-                if ACCESS_RANK.get(lvl, 0) < ACCESS_RANK["PROPOSE_WRITE"]:
-                    raise SecurityViolationError(
-                        f"表 `{tname}` 当前授权级别为 `{lvl}`，未授权 AI 提交变更提案（需要 PROPOSE_WRITE）",
-                        code="TABLE_PERMISSION_DENIED",
-                    )
+                if caller_mode != "HUMAN_READ":
+                    lvl = table_permissions.get(tname, "NONE")
+                    if ACCESS_RANK.get(lvl, 0) < ACCESS_RANK["PROPOSE_WRITE"]:
+                        raise SecurityViolationError(
+                            f"表 `{tname}` 当前授权级别为 `{lvl}`，未授权 AI 提交变更提案（需要 PROPOSE_WRITE）",
+                            code="TABLE_PERMISSION_DENIED",
+                        )
                 return {
                     "category": "DDL_WRITE",
                     "subtype": "TRUNCATE",
@@ -180,11 +181,6 @@ class SQLGuard:
                 target_tables = [tname]
 
         if caller_mode == "HUMAN_READ":
-            if category != "READ":
-                raise SecurityViolationError(
-                    f"检测到写操作 `{subtype}`，请点击「提交变更预演与审批」进入人工审核流程，禁止直接执行写操作",
-                    code="WRITE_REQUIRES_REVIEW",
-                )
             return {
                 "category": category,
                 "subtype": subtype,

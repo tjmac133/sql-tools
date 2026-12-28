@@ -328,7 +328,7 @@ export const SqlEditorTab: React.FC<Props> = ({
             )}
 
             <IconButton
-              tooltip={`运行只读查询 (${modKeyLabel()}+Enter)`}
+              tooltip={`运行 SQL (${modKeyLabel()}+Enter)`}
               onClick={() => runQuery()}
               disabled={activeTab.running || !activeConnId}
               className="p-2 rounded bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white"

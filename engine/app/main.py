@@ -451,6 +451,28 @@ def execute_query(conn_id: str, req: QueryRequest) -> Dict[str, Any]:
             caller_mode=caller_mode,
             default_limit=req.limit,
         )
+        if caller_mode == "HUMAN_READ" and check["category"] != "READ":
+            mres = connector.execute_mutation(req.sql)
+            affected = int(mres.get("affected_rows", 0))
+            lat = mres.get("latency_ms", 0)
+            system_db.append_audit_log(
+                actor="HUMAN",
+                action="HUMAN_DIRECT_WRITE",
+                outcome="EXECUTED",
+                target=",".join(check.get("target_tables") or check.get("tables") or []) or req.sql[:80],
+                connection_id=conn_id,
+                detail={"subtype": check["subtype"], "affected_rows": affected, "sql": req.sql[:500]},
+            )
+            return {
+                "columns": ["status", "operation", "affected_rows", "latency_ms"],
+                "rows": [{"status": "执行成功", "operation": check["subtype"], "affected_rows": affected, "latency_ms": lat}],
+                "row_count": affected,
+                "latency_ms": lat,
+                "masked_notes": [],
+                "rewritten_sql": req.sql.strip(),
+                "explain": None,
+            }
+
         res = connector.execute_readonly(check["rewritten_sql"], limit=req.limit)
         if req.mode == "AI_PREVIEW_MASKED":
             cols, rows, notes = apply_policies_to_rows(
