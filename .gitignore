@@ -1,0 +1,26 @@
+# Dependencies
+node_modules/
+engine/.venv/
+.venv/
+
+# Build outputs
+dist/
+release/
+src-tauri/target/
+src-tauri/binaries/
+engine/build/
+
+# Python caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local runtime databases & sensitive data
+engine/data/
+.zleap/
+
+# OS & editor
+.DS_Store
+*.log
+.env
+.env.local

@@ -1,0 +1,1 @@
+"""Local governance SQLite store."""

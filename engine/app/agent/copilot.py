@@ -1,0 +1,600 @@
+"""CopilotAgent: OpenAI-compatible Tool-Calling loop + smart local SAG2-grounded fallback.
+
+SECURITY INVARIANT:
+The agent NEVER receives a tool that writes directly to a database.
+It can ONLY call:
+1. search_sag2_knowledge
+2. execute_authorized_readonly_query (SQLGuard + Masker)
+3. propose_data_modification (DryRunEngine -> PENDING_REVIEW)
+"""
+
+import json
+import re
+from typing import Any, Dict, List, Optional
+
+import httpx
+
+from app.connectors.factory import get_connector
+from app.knowledge.sag2_engine import SAG2Engine
+from app.review.dry_run_engine import DryRunEngine
+from app.security.masker import apply_policies_to_rows
+from app.security.sql_guard import SecurityViolationError, SQLGuard
+from app.store.system_db import SystemDB
+
+AGENT_TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "search_sag2_knowledge",
+            "description": "使用 Zleap SAG2 多跳检索引擎搜索已授权的表结构、虚拟外键、枚举字典和业务口径文档。",
+            "parameters": {
+                "type": "object",
+                "properties": {"query": {"type": "string", "description": "中文或 SQL 关键词查询"}},
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "execute_authorized_readonly_query",
+            "description": "在当前数据库连接上执行只读 SELECT 查询（经过授权拦截和敏感字段本地脱敏）。严禁写操作。",
+            "parameters": {
+                "type": "object",
+                "properties": {"sql": {"type": "string", "description": "单条只读 SELECT SQL"}},
+                "required": ["sql"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "propose_data_modification",
+            "description": "提交数据或结构修改提案。系统会执行确定性预演计算影响行数与 Before/After Diff，并生成《修改后效果说明》交由人工审核，不会直接执行修改。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "sql": {"type": "string", "description": "单条 DML 或 DDL 修改 SQL"},
+                    "title": {"type": "string", "description": "简短变更标题"},
+                    "business_intent": {"type": "string", "description": "业务原因与修改目标说明"},
+                },
+                "required": ["sql", "title", "business_intent"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "build_database_data_knowledge",
+            "description": "扫描当前数据库连接中所有已授权表的真实数据分布、枚举值、索引和脱敏样本行，自动沉淀到 SAG2 数据知识库，用于后续精准写 SQL 与 SQL 性能优化。",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+]
+
+
+class CopilotAgent:
+    def __init__(self, system_db: SystemDB, sag2_engine: SAG2Engine, dry_run_engine: DryRunEngine) -> None:
+        self.system_db = system_db
+        self.sag2_engine = sag2_engine
+        self.dry_run_engine = dry_run_engine
+
+    def _run_readonly_tool(self, connection_id: str, sql: str, database: Optional[str] = None) -> Dict[str, Any]:
+        conn_rec = self.system_db.get_connection(connection_id, include_password=True)
+        if not conn_rec:
+            return {"ok": False, "error": "连接不存在"}
+        tmap, cmap = self.system_db.get_permissions(connection_id)
+        try:
+            check = SQLGuard.analyze_and_authorize(
+                sql,
+                db_type=conn_rec["db_type"],
+                table_permissions=tmap,
+                column_policies=cmap,
+                caller_mode="AI_READ",
+            )
+            eff_conn = dict(conn_rec)
+            if database:
+                eff_conn["database_name"] = database
+            connector = get_connector(eff_conn)
+            raw = connector.execute_readonly(check["rewritten_sql"], limit=100)
+            cols, rows, masked_notes = apply_policies_to_rows(
+                raw["columns"], raw["rows"], check["masked_columns_in_scope"], mode="AI_VIEW"
+            )
+            self.system_db.append_audit_log(
+                actor="AI_AGENT",
+                action="AI_READ_QUERY",
+                outcome="ALLOWED",
+                target=",".join(check["tables"]),
+                connection_id=connection_id,
+                detail={"sql": check["rewritten_sql"], "row_count": len(rows), "masked": masked_notes},
+            )
+            return {
+                "ok": True,
+                "sql": check["rewritten_sql"],
+                "columns": cols,
+                "rows": rows,
+                "row_count": len(rows),
+                "masked_notes": masked_notes,
+            }
+        except SecurityViolationError as sve:
+            self.system_db.append_audit_log(
+                actor="AI_AGENT",
+                action="AI_READ_QUERY_BLOCKED",
+                outcome="BLOCKED",
+                target=sql[:80],
+                connection_id=connection_id,
+                detail={"code": sve.code, "reason": str(sve)},
+            )
+            return {"ok": False, "blocked": True, "code": sve.code, "error": str(sve)}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def _run_propose_tool(
+        self,
+        connection_id: str,
+        sql: str,
+        title: str,
+        business_intent: str,
+        sag2_refs: List[str],
+    ) -> Dict[str, Any]:
+        try:
+            prop = self.dry_run_engine.propose_mutation(
+                connection_id=connection_id,
+                statement=sql,
+                title=title,
+                business_intent=business_intent,
+                source="AI_AGENT",
+                sag2_evidence_refs=sag2_refs,
+            )
+            return {"ok": True, "proposal": prop}
+        except SecurityViolationError as sve:
+            self.system_db.append_audit_log(
+                actor="AI_AGENT",
+                action="AI_PROPOSAL_BLOCKED",
+                outcome="BLOCKED",
+                target=sql[:80],
+                connection_id=connection_id,
+                detail={"code": sve.code, "reason": str(sve)},
+            )
+            return {"ok": False, "blocked": True, "code": sve.code, "error": str(sve)}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def chat(
+        self,
+        connection_id: str,
+        message: str,
+        history: Optional[List[Dict[str, str]]] = None,
+        database: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        # Always ground with SAG2 multi-hop search first
+        sag2_res = self.sag2_engine.search_multihop(message, connection_id, max_hops=2, top_k=6, database=database)
+        sag2_refs = [c["chunk_id"] for c in sag2_res.get("evidence_chunks", [])]
+
+        llm = self.system_db.get_llm_settings(include_key=True)
+        can_call_external = llm.get("enabled") and (
+            llm.get("api_key") or "localhost" in llm.get("base_url", "") or "127.0.0.1" in llm.get("base_url", "")
+        )
+        if can_call_external:
+            try:
+                return self._chat_with_llm(connection_id, message, history or [], sag2_res, sag2_refs, llm, database=database)
+            except Exception as e:
+                fallback = self._chat_local_planner(connection_id, message, sag2_res, sag2_refs, database=database)
+                fallback["reply"] = f"> 外部大模型调用失败（已切换至本地智能规划器）：{e}\n\n" + fallback["reply"]
+                return fallback
+
+        return self._chat_local_planner(connection_id, message, sag2_res, sag2_refs, database=database)
+
+    def _post_llm_json(
+        self,
+        url: str,
+        headers: Dict[str, str],
+        payload: Dict[str, Any],
+        timeout_sec: float = 90.0,
+    ) -> Dict[str, Any]:
+        """Resilient HTTP/1.1 POST avoiding incomplete chunked read / keep-alive drops on LLM gateways."""
+        req_headers = dict(headers)
+        req_headers.setdefault("Connection", "close")
+        req_headers.setdefault("Accept-Encoding", "identity")
+        last_err: Optional[Exception] = None
+        for attempt in range(2):
+            try:
+                with httpx.Client(
+                    http2=False,
+                    timeout=httpx.Timeout(timeout_sec, connect=15.0, read=timeout_sec, write=30.0),
+                ) as client:
+                    resp = client.post(url, headers=req_headers, json=payload)
+                    resp.raise_for_status()
+                    return resp.json()
+            except (httpx.RemoteProtocolError, httpx.ReadTimeout, httpx.ConnectError, httpx.ReadError) as exc:
+                last_err = exc
+                if attempt == 0:
+                    continue
+                raise
+        raise last_err or RuntimeError("LLM HTTP request failed")
+
+    def _chat_with_llm(
+        self,
+        connection_id: str,
+        message: str,
+        history: List[Dict[str, str]],
+        sag2_res: Dict[str, Any],
+        sag2_refs: List[str],
+        llm: Dict[str, Any],
+        database: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        # Bound context length per chunk so OpenAI-compatible gateways don't drop oversized requests
+        context_parts: List[str] = []
+        total_chars = 0
+        for c in sag2_res.get("evidence_chunks", [])[:6]:
+            snippet = (c.get("content") or "")[:2000]
+            block = f"[{c['source_type']}|Hop {c['hop']}] {c['title']}\n{snippet}"
+            if total_chars + len(block) > 9000:
+                break
+            context_parts.append(block)
+            total_chars += len(block)
+        context_text = "\n\n".join(context_parts)
+
+        messages: List[Dict[str, Any]] = [
+            {
+                "role": "system",
+                "content": (
+                    "你是 sql-tools 内置数据库 AI 助手，工作在严格安全与上下文受控模式下：\n"
+                    "1. 下方知识库仅提供**表结构、字段、索引与表关系**（不含表内行数据）；请严格依据真实表名与字段名编写准确 SQL（使用 ```sql 代码块输出）。\n"
+                    "2. 若需查看具体行数据、枚举值或统计结果，可调用 `execute_authorized_readonly_query` 按需单独查询（返回给上下文的数据受行数与字符上限限制）。\n"
+                    "3. 你没有任何直接写库权限，遇到修改/更新/删除/建表请求时，必须先只读查清目标数据，再调用 `propose_data_modification` 提交人工审核提案。\n\n"
+                    f"{context_text}"
+                ),
+            }
+        ]
+        for h in history[-6:]:
+            messages.append({"role": h.get("role", "user"), "content": (h.get("content") or "")[:1500]})
+        messages.append({"role": "user", "content": message})
+
+        url = llm["base_url"].rstrip("/") + "/chat/completions"
+        headers: Dict[str, str] = {"Content-Type": "application/json"}
+        if llm.get("custom_headers"):
+            headers.update(llm["custom_headers"])
+        if llm.get("api_key"):
+            headers["Authorization"] = f"Bearer {llm['api_key']}"
+
+        # Support Anthropic native Messages API if api_format == 'anthropic'
+        if llm.get("api_format") == "anthropic":
+            return self._chat_with_anthropic(connection_id, message, history, sag2_res, sag2_refs, llm, context_text)
+
+        query_results: List[Dict[str, Any]] = []
+        proposals: List[Dict[str, Any]] = []
+        blocked_events: List[Dict[str, Any]] = []
+        final_reply = ""
+        use_tools = True
+
+        for _ in range(4):
+            payload: Dict[str, Any] = {
+                "model": llm["model"],
+                "temperature": llm.get("temperature", 0.1),
+                "stream": False,
+                "messages": messages,
+            }
+            if use_tools:
+                payload["tools"] = AGENT_TOOLS
+
+            try:
+                data = self._post_llm_json(url, headers, payload, timeout_sec=90.0)
+            except Exception:
+                if use_tools:
+                    # Some OpenAI-compatible gateways/models drop chunked connections on tool-calling payloads;
+                    # retry cleanly without tools so the LLM still answers with accurate SQL!
+                    use_tools = False
+                    payload.pop("tools", None)
+                    data = self._post_llm_json(url, headers, payload, timeout_sec=90.0)
+                else:
+                    raise
+
+            msg = data["choices"][0]["message"]
+            messages.append(msg)
+            tool_calls = msg.get("tool_calls") or []
+            if not tool_calls:
+                final_reply = msg.get("content") or ""
+                break
+
+            for tc in tool_calls:
+                fn_name = tc["function"]["name"]
+                args = json.loads(tc["function"].get("arguments") or "{}")
+                if fn_name == "search_sag2_knowledge":
+                    out = self.sag2_engine.search_multihop(args.get("query", message), connection_id, max_hops=2, top_k=5, database=database)
+                elif fn_name == "execute_authorized_readonly_query":
+                    out = self._run_readonly_tool(connection_id, args.get("sql", ""), database=database)
+                    if out.get("ok"):
+                        query_results.append(out)
+                        # Cap rows returned into LLM context to protect context window
+                        tool_out = {
+                            "ok": True,
+                            "sql": out["sql"],
+                            "columns": out["columns"],
+                            "row_count": out["row_count"],
+                            "rows_sample_for_context": out["rows"][:20],
+                            "truncated_in_context": max(0, len(out["rows"]) - 20),
+                        }
+                    else:
+                        if out.get("blocked"):
+                            blocked_events.append(out)
+                        tool_out = out
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": tc["id"],
+                            "content": json.dumps(tool_out, ensure_ascii=False, default=str)[:3000],
+                        }
+                    )
+                    continue
+                elif fn_name == "propose_data_modification":
+                    out = self._run_propose_tool(
+                        connection_id,
+                        args.get("sql", ""),
+                        args.get("title", "AI 数据修改提案"),
+                        args.get("business_intent", message),
+                        sag2_refs,
+                    )
+                    if out.get("ok"):
+                        proposals.append(out["proposal"])
+                    elif out.get("blocked"):
+                        blocked_events.append(out)
+                elif fn_name == "build_database_data_knowledge":
+                    out = self.sag2_engine.build_data_knowledge_from_db(connection_id, use_llm=True, database=database)
+                else:
+                    out = {"ok": False, "error": f"未知工具: {fn_name}"}
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": tc["id"],
+                        "content": json.dumps(out, ensure_ascii=False, default=str)[:4000],
+                    }
+                )
+
+        return {
+            "mode": f"llm:{llm['model']}",
+            "reply": final_reply or "已完成检索与处理，请查看下方的查询结果或待审核变更单。",
+            "sag2_trace": sag2_res,
+            "generated_scripts": self._extract_scripts_from_reply(final_reply, sag2_res, connection_id, message, database=database),
+            "query_results": query_results,
+            "proposals": proposals,
+            "blocked_events": blocked_events,
+        }
+
+    def _chat_with_anthropic(
+        self,
+        connection_id: str,
+        message: str,
+        history: List[Dict[str, str]],
+        sag2_res: Dict[str, Any],
+        sag2_refs: List[str],
+        llm: Dict[str, Any],
+        context_text: str,
+    ) -> Dict[str, Any]:
+        """Native Anthropic /v1/messages adapter with tool calling."""
+        url = llm["base_url"].rstrip("/") + "/messages"
+        headers: Dict[str, str] = {
+            "Content-Type": "application/json",
+            "x-api-key": llm.get("api_key") or "",
+            "anthropic-version": "2023-06-01",
+        }
+        if llm.get("custom_headers"):
+            headers.update(llm["custom_headers"])
+
+        anthropic_tools = [
+            {
+                "name": t["function"]["name"],
+                "description": t["function"]["description"],
+                "input_schema": t["function"]["parameters"],
+            }
+            for t in AGENT_TOOLS
+        ]
+        sys_prompt = (
+            "你是 sql-tools 数据库 AI 助手。严格遵守只读授权与敏感脱敏，修改数据必须调用 propose_data_modification 提交人工审核。\n\n"
+            f"SAG2 多跳证据:\n{context_text}"
+        )
+        messages: List[Dict[str, Any]] = [{"role": h.get("role", "user"), "content": h.get("content", "")} for h in history[-6:]]
+        messages.append({"role": "user", "content": message})
+
+        query_results: List[Dict[str, Any]] = []
+        proposals: List[Dict[str, Any]] = []
+        blocked_events: List[Dict[str, Any]] = []
+        final_reply = ""
+
+        for _ in range(4):
+            resp = httpx.post(
+                url,
+                headers=headers,
+                json={
+                    "model": llm["model"],
+                    "max_tokens": 2048,
+                    "temperature": llm.get("temperature", 0.1),
+                    "system": sys_prompt,
+                    "messages": messages,
+                    "tools": anthropic_tools,
+                },
+                timeout=30.0,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            blocks = data.get("content") or []
+            messages.append({"role": "assistant", "content": blocks})
+
+            tool_uses = [b for b in blocks if b.get("type") == "tool_use"]
+            texts = [b.get("text", "") for b in blocks if b.get("type") == "text"]
+            if not tool_uses:
+                final_reply = "\n".join(texts).strip()
+                break
+
+            tool_results = []
+            for tu in tool_uses:
+                fn = tu["name"]
+                args = tu.get("input") or {}
+                if fn == "search_sag2_knowledge":
+                    out = self.sag2_engine.search_multihop(args.get("query", message), connection_id, max_hops=2, top_k=5)
+                elif fn == "execute_authorized_readonly_query":
+                    out = self._run_readonly_tool(connection_id, args.get("sql", ""))
+                    if out.get("ok"):
+                        query_results.append(out)
+                    elif out.get("blocked"):
+                        blocked_events.append(out)
+                elif fn == "propose_data_modification":
+                    out = self._run_propose_tool(
+                        connection_id, args.get("sql", ""), args.get("title", "AI 变更提案"), args.get("business_intent", message), sag2_refs
+                    )
+                    if out.get("ok"):
+                        proposals.append(out["proposal"])
+                    elif out.get("blocked"):
+                        blocked_events.append(out)
+                elif fn == "build_database_data_knowledge":
+                    out = self.sag2_engine.build_data_knowledge_from_db(connection_id)
+                else:
+                    out = {"ok": False, "error": f"未知工具: {fn}"}
+                tool_results.append(
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": tu["id"],
+                        "content": json.dumps(out, ensure_ascii=False, default=str)[:6000],
+                    }
+                )
+            messages.append({"role": "user", "content": tool_results})
+
+        return {
+            "mode": f"anthropic:{llm['model']}",
+            "reply": final_reply or "已完成检索与处理，请查看下方结果或审核单。",
+            "sag2_trace": sag2_res,
+            "generated_scripts": self._extract_scripts_from_reply(final_reply, sag2_res, connection_id, message),
+            "query_results": query_results,
+            "proposals": proposals,
+            "blocked_events": blocked_events,
+        }
+
+    def _extract_scripts_from_reply(
+        self,
+        reply: str,
+        sag2_res: Dict[str, Any],
+        connection_id: str,
+        user_query: str,
+        database: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        scripts: List[Dict[str, Any]] = []
+        for idx, block in enumerate(re.findall(r"```(?:sql|json|redis)?\s*([\s\S]*?)```", reply or "", flags=re.IGNORECASE)):
+            code = block.strip()
+            if not code:
+                continue
+            is_write = bool(re.match(r"^\s*(UPDATE|DELETE|INSERT|ALTER|DROP|TRUNCATE)\b", code, flags=re.IGNORECASE))
+            scripts.append(
+                {
+                    "title": f"大模型生成脚本 #{idx + 1}",
+                    "script": code,
+                    "source": "llm_with_sag2",
+                    "is_write": is_write,
+                    "explanation": "由大模型结合本地知识库生成，可直接打开到 SQL 工作台或提交预演审批。",
+                }
+            )
+        if not scripts:
+            scripts = self.sag2_engine.synthesize_script_from_sag2(user_query, connection_id, sag2_res, database=database)
+        return scripts
+
+    def _chat_local_planner(
+        self,
+        connection_id: str,
+        message: str,
+        sag2_res: Dict[str, Any],
+        sag2_refs: List[str],
+        database: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Deterministic offline SAG2-grounded planner so every flow works with zero API key."""
+        low = message.lower()
+        query_results: List[Dict[str, Any]] = []
+        proposals: List[Dict[str, Any]] = []
+        blocked_events: List[Dict[str, Any]] = []
+
+        # Case 0: Learn DB data & build SAG2 data knowledge
+        if any(k in message for k in ("建立数据知识", "构建数据知识", "表结构知识", "学习当前库", "学习数据库", "分析数据库", "分析当前数据库", "构建知识")):
+            built = self.sag2_engine.build_data_knowledge_from_db(connection_id, use_llm=True, database=database)
+            tbl_lines = [
+                f"- `{t['table']}`（{t['access_level']}，{t['row_count']} 行，索引列: `{','.join(t['indexed_columns']) or '无'}`，提取枚举分布 {t['enum_count']} 列，脱敏样本 {t['sampled_rows']} 行）"
+                for t in built["learned_tables"]
+            ]
+            hints = built.get("optimization_hints") or []
+            hint_block = "\n".join(f"- {h}" for h in hints[:4]) if hints else "- 当前高频过滤列索引覆盖良好"
+            reply = (
+                f"已完成**当前数据库实时数据学习并写入本地知识库**（耗时 `{built['latency_ms']} ms`）：\n\n"
+                "### 已沉淀的数据画像表\n"
+                + "\n".join(tbl_lines)
+                + "\n\n### 后续 SQL 优化建议\n"
+                + hint_block
+                + "\n\n后续让我写 SQL 或优化慢查询时，我会自动结合这些真实数据分布、枚举值、索引和脱敏样本生成更精准的 SQL。"
+            )
+            return {
+                "mode": "local_sag2_planner",
+                "reply": reply,
+                "sag2_trace": self.sag2_engine.search_multihop("数据分布 SQL优化", connection_id, max_hops=2, top_k=6, database=database),
+                "query_results": query_results,
+                "proposals": proposals,
+                "blocked_events": blocked_events,
+            }
+
+        # Case 1: Raw SELECT / WITH query pasted in chat -> run through SQLGuard + Masker
+        if re.match(r"^\s*(SELECT|WITH)\b", message, flags=re.IGNORECASE):
+            qres = self._run_readonly_tool(connection_id, message.strip())
+            if qres.get("ok"):
+                query_results.append(qres)
+                mask_txt = f"（已本地脱敏列：{', '.join(qres['masked_notes'])}）" if qres.get("masked_notes") else ""
+                reply = f"已在授权范围内完成只读查询，返回 **{qres['row_count']}** 行{mask_txt}。"
+            else:
+                blocked_events.append(qres)
+                reply = f"查询被安全网关拦截：`{qres.get('error')}`"
+            return {
+                "mode": "local_sag2_planner",
+                "reply": reply,
+                "sag2_trace": sag2_res,
+                "query_results": query_results,
+                "proposals": proposals,
+                "blocked_events": blocked_events,
+            }
+
+        # Case 2: Raw SQL mutation pasted in chat -> Dry-Run + Pending Human Review
+        if re.match(r"^\s*(UPDATE|DELETE|INSERT|ALTER|DROP|TRUNCATE)\b", message, flags=re.IGNORECASE):
+            pres = self._run_propose_tool(connection_id, message.strip(), "AI 助手提交的 SQL 变更提案", "通过 AI 助手提交预演审批", sag2_refs)
+            if pres.get("ok"):
+                proposals.append(pres["proposal"])
+                reply = (
+                    "已拦截该写操作并**完成确定性预演（未写入数据库）**。\n\n"
+                    f"已生成待审批单 **`{pres['proposal']['id']}`**（风险等级：`{pres['proposal']['risk_level']}`），"
+                    "请在下方审核卡片核对影响行数、Before/After Diff 与《修改后业务效果说明》，人工批准后才会生效。"
+                )
+            else:
+                blocked_events.append(pres)
+                reply = f"变更提案被安全网关拦截：`{pres.get('error')}`"
+            return {
+                "mode": "local_sag2_planner",
+                "reply": reply,
+                "sag2_trace": sag2_res,
+                "query_results": query_results,
+                "proposals": proposals,
+                "blocked_events": blocked_events,
+            }
+
+        # Default: local knowledge engine synthesizes grounded scripts from retrieved evidence
+        sag2_scripts = self.sag2_engine.synthesize_script_from_sag2(message, connection_id, sag2_res, database=database)
+        ev_titles = [f"`{c['title']}` (Hop {c['hop']})" for c in sag2_res.get("evidence_chunks", [])[:5]]
+        script_note = (
+            f"已由 **本地知识库引擎**结合命中的表结构与知识直接生成 **{len(sag2_scripts)} 条参考脚本**（见下方脚本卡片，可一键打开到 SQL 工作台或提交审批）。"
+            if sag2_scripts
+            else "当前本地知识库尚未检索到相关表结构，请先点击「用大模型构建知识库」或「学习当前库数据」。"
+        )
+        return {
+            "mode": "local_sag2_planner",
+            "reply": (
+                f"已完成 **本地知识库多跳检索**（耗时 `{sag2_res['latency_ms']} ms`），命中知识：{'、'.join(ev_titles) or '暂无'}\n\n"
+                f"{script_note}\n\n"
+                "如需更复杂的自然语言多轮推理与 SQL 生成，可在右上角 **「模型」** 中配置大模型供应商。"
+            ),
+            "sag2_trace": sag2_res,
+            "generated_scripts": sag2_scripts,
+            "query_results": query_results,
+            "proposals": proposals,
+            "blocked_events": blocked_events,
+        }

@@ -1,0 +1,72 @@
+name: Build Desktop Installers (macOS & Windows)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            os_name: macos
+            dist_cmd: npm run dist:mac
+          - platform: windows-latest
+            os_name: windows
+            dist_cmd: npm run dist:win
+
+    runs-on: ${{ matrix.platform }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Python engine dependencies & run tests
+        shell: bash
+        run: |
+          python -m venv engine/.venv
+          if [ "${{ matrix.os_name }}" = "windows" ]; then
+            engine/.venv/Scripts/pip install -r engine/requirements.txt
+            engine/.venv/Scripts/pytest engine/tests -v
+          else
+            engine/.venv/bin/pip install -r engine/requirements.txt
+            engine/.venv/bin/pytest engine/tests -v
+          fi
+
+      - name: Freeze Python sidecar binary
+        shell: pwsh
+        run: |
+          if ("${{ matrix.os_name }}" -eq "windows") {
+            ./scripts/build-sidecar.ps1
+          } else {
+            chmod +x ./scripts/build-sidecar.sh
+            ./scripts/build-sidecar.sh
+          }
+
+      - name: Install frontend dependencies & package desktop app
+        run: |
+          npm install
+          npm run typecheck
+          ${{ matrix.dist_cmd }}
+
+      - name: Upload installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: sql-tools-${{ matrix.os_name }}
+          path: |
+            release/*.dmg
+            release/*.exe
