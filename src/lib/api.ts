@@ -202,6 +202,7 @@ export const api = {
   deleteLLMProfile: (pid: string) =>
     request<{ ok: boolean }>(`/api/settings/llm/profiles/${pid}`, { method: 'DELETE' }),
   testLLMConnection: (payload: {
+    profile_id?: string;
     api_format: 'openai' | 'anthropic';
     base_url: string;
     model: string;

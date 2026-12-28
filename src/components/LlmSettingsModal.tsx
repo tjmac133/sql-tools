@@ -89,10 +89,11 @@ export const LlmSettingsModal: React.FC<Props> = ({ onClose, onSaved }) => {
     setTestResult(null);
     try {
       const res = await api.testLLMConnection({
+        profile_id: editingId,
         api_format: apiFormat,
         base_url: baseUrl.trim(),
         model: model.trim(),
-        api_key: apiKey || undefined,
+        api_key: apiKey ? apiKey.trim() : undefined,
         custom_headers: parseHeaders(),
       });
       setTestResult({ ok: res.ok, message: res.message });
@@ -351,14 +352,23 @@ export const LlmSettingsModal: React.FC<Props> = ({ onClose, onSaved }) => {
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="text-slate-400 block mb-1">
-                  API Key {editingId && profiles.find((p) => p.id === editingId)?.has_api_key ? '（已保存，留空保持不变）' : '（本地 Ollama 可留空）'}
+                <label className="text-slate-400 flex items-center justify-between mb-1">
+                  <span>API Key</span>
+                  {editingId && profiles.find((p) => p.id === editingId)?.has_api_key ? (
+                    <span className="text-[10px] text-emerald-400">✓ 已安全保存（留空沿用原 Key）</span>
+                  ) : (
+                    <span className="text-[10px] text-slate-500">本地 Ollama 可留空</span>
+                  )}
                 </label>
                 <input
                   type="password"
                   value={apiKey}
                   onChange={(e) => setApiKey(e.target.value)}
-                  placeholder="sk-..."
+                  placeholder={
+                    editingId && profiles.find((p) => p.id === editingId)?.has_api_key
+                      ? '••••••••（已保存，留空不修改）'
+                      : 'sk-...'
+                  }
                   className="w-full bg-slate-950 border border-slate-700 rounded px-3 py-1.5 text-white font-mono"
                 />
               </div>

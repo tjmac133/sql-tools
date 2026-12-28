@@ -1044,28 +1044,46 @@ def test_llm_connection(req: LLMTestRequest) -> Dict[str, Any]:
     import time
 
     t0 = time.perf_counter()
+    effective_key = (req.api_key or "").strip()
+    if not effective_key:
+        if req.profile_id:
+            prof = next(
+                (p for p in system_db.list_llm_profiles(include_key=True) if p["id"] == req.profile_id),
+                None,
+            )
+            if prof:
+                effective_key = (prof.get("api_key") or "").strip()
+        if not effective_key:
+            cur = system_db.get_llm_settings(include_key=True)
+            if cur.get("base_url", "").rstrip("/") == req.base_url.rstrip("/"):
+                effective_key = (cur.get("api_key") or "").strip()
+
     try:
-        headers: Dict[str, str] = {"Content-Type": "application/json", **(req.custom_headers or {})}
-        if req.api_format == "anthropic":
-            headers["x-api-key"] = req.api_key or ""
-            headers["anthropic-version"] = "2023-06-01"
-            url = req.base_url.rstrip("/") + "/messages"
-            resp = httpx.post(
-                url,
-                headers=headers,
-                json={"model": req.model, "max_tokens": 16, "messages": [{"role": "user", "content": "ping"}]},
-                timeout=12.0,
-            )
-        else:
-            if req.api_key:
-                headers["Authorization"] = f"Bearer {req.api_key}"
-            url = req.base_url.rstrip("/") + "/chat/completions"
-            resp = httpx.post(
-                url,
-                headers=headers,
-                json={"model": req.model, "max_tokens": 16, "messages": [{"role": "user", "content": "ping"}]},
-                timeout=12.0,
-            )
+        headers: Dict[str, str] = {
+            "Content-Type": "application/json",
+            "Connection": "close",
+            "Accept-Encoding": "identity",
+            **(req.custom_headers or {}),
+        }
+        with httpx.Client(http2=False, timeout=httpx.Timeout(30.0, connect=10.0)) as client:
+            if req.api_format == "anthropic":
+                headers["x-api-key"] = effective_key
+                headers["anthropic-version"] = "2023-06-01"
+                url = req.base_url.rstrip("/") + "/messages"
+                resp = client.post(
+                    url,
+                    headers=headers,
+                    json={"model": req.model, "max_tokens": 16, "messages": [{"role": "user", "content": "ping"}]},
+                )
+            else:
+                if effective_key:
+                    headers["Authorization"] = f"Bearer {effective_key}"
+                url = req.base_url.rstrip("/") + "/chat/completions"
+                resp = client.post(
+                    url,
+                    headers=headers,
+                    json={"model": req.model, "max_tokens": 16, "stream": False, "messages": [{"role": "user", "content": "ping"}]},
+                )
         latency = round((time.perf_counter() - t0) * 1000, 2)
         if resp.status_code == 200:
             return {"ok": True, "latency_ms": latency, "message": f"连通成功 ({latency}ms)"}

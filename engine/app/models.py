@@ -248,6 +248,7 @@ class LLMProviderProfile(BaseModel):
 
 
 class LLMTestRequest(BaseModel):
+    profile_id: Optional[str] = None
     api_format: str = "openai"
     base_url: str
     model: str
