@@ -477,12 +477,22 @@ class CopilotAgent:
         context_text: str,
     ) -> Dict[str, Any]:
         """Native Anthropic /v1/messages adapter with tool calling."""
-        url = llm["base_url"].rstrip("/") + "/messages"
+        base = llm["base_url"].rstrip("/")
+        if base.endswith("/messages"):
+            url = base
+        elif base.endswith("/v1"):
+            url = base + "/messages"
+        else:
+            url = base + "/v1/messages"
         headers: Dict[str, str] = {
             "Content-Type": "application/json",
+            "Connection": "close",
+            "Accept-Encoding": "identity",
             "x-api-key": llm.get("api_key") or "",
             "anthropic-version": "2023-06-01",
         }
+        if llm.get("api_key"):
+            headers["Authorization"] = f"Bearer {llm['api_key']}"
         if llm.get("custom_headers"):
             headers.update(llm["custom_headers"])
 

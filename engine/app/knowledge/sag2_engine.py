@@ -765,9 +765,13 @@ class SAG2Engine:
             with httpx.Client(http2=False, timeout=httpx.Timeout(90.0, connect=15.0)) as client:
                 if llm.get("api_format") == "anthropic":
                     headers["x-api-key"] = llm.get("api_key") or ""
+                    if llm.get("api_key"):
+                        headers["Authorization"] = f"Bearer {llm['api_key']}"
                     headers["anthropic-version"] = "2023-06-01"
+                    base = llm["base_url"].rstrip("/")
+                    url = base if base.endswith("/messages") else (base + "/messages" if base.endswith("/v1") else base + "/v1/messages")
                     resp = client.post(
-                        llm["base_url"].rstrip("/") + "/messages",
+                        url,
                         headers=headers,
                         json={
                             "model": llm["model"],

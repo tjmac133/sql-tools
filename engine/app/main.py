@@ -1099,8 +1099,16 @@ def test_llm_connection(req: LLMTestRequest) -> Dict[str, Any]:
         with httpx.Client(http2=False, timeout=httpx.Timeout(30.0, connect=10.0)) as client:
             if req.api_format == "anthropic":
                 headers["x-api-key"] = effective_key
+                if effective_key:
+                    headers["Authorization"] = f"Bearer {effective_key}"
                 headers["anthropic-version"] = "2023-06-01"
-                url = req.base_url.rstrip("/") + "/messages"
+                base = req.base_url.rstrip("/")
+                if base.endswith("/messages"):
+                    url = base
+                elif base.endswith("/v1"):
+                    url = base + "/messages"
+                else:
+                    url = base + "/v1/messages"
                 resp = client.post(
                     url,
                     headers=headers,
@@ -1109,7 +1117,8 @@ def test_llm_connection(req: LLMTestRequest) -> Dict[str, Any]:
             else:
                 if effective_key:
                     headers["Authorization"] = f"Bearer {effective_key}"
-                url = req.base_url.rstrip("/") + "/chat/completions"
+                base = req.base_url.rstrip("/")
+                url = base if base.endswith("/chat/completions") else base + "/chat/completions"
                 resp = client.post(
                     url,
                     headers=headers,
