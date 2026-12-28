@@ -1204,16 +1204,23 @@ class SAG2Engine:
 
                 d_score = 0
                 is_period_str = False
-                if any(k in cn_low for k in ("year_month", "acct_month", "period", "month")):
-                    d_score += 9
+                is_audit_ts = any(
+                    k in cn_low
+                    for k in ("created_date", "created_at", "create_time", "modified_date", "updated_at", "update_time", "gmt_create", "gmt_modified", "last_message_at")
+                )
+                if any(k in cn_low for k in ("year_period", "acct_period", "fiscal_period", "year_month", "acct_month", "bill_month", "stat_month", "period", "month")):
+                    d_score = 20
                     if not any(t in dt for t in date_type_hints):
                         is_period_str = True
+                elif is_audit_ts:
+                    # Audit timestamps are strictly last resort (never beat business period/date columns!)
+                    d_score = 3
+                elif any(k in cn_low for k in ("biz_date", "entry_date", "voucher_date", "trans_date", "trade_date", "posting_date", "order_date", "pay_date", "bill_date", "statement_date")):
+                    d_score = 13
                 elif any(t in dt for t in date_type_hints):
-                    d_score += 7
-                    if any(k in cn_low for k in ("biz_date", "entry_date", "voucher_date", "trans_date", "trade_date", "posting_date", "date")):
-                        d_score += 3
+                    d_score = 8
                 elif any(k in cn_low for k in date_col_hints):
-                    d_score += 4
+                    d_score = 5
                 if d_score > best_date_score:
                     best_date_score = d_score
                     best_date_col = cn
