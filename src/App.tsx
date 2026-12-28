@@ -140,9 +140,33 @@ export function App() {
     refreshHealth();
   };
 
+  // Fast boot handshake: poll every 350ms until engine is online, then load connections immediately
   useEffect(() => {
-    refreshHealth();
-    loadConnections();
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const bootPoll = async () => {
+      try {
+        const h = await api.health();
+        if (cancelled) return;
+        setEngineOk(h.ok);
+        setPendingCount(h.pending_reviews);
+        if (h.ok) {
+          loadConnections();
+          return;
+        }
+      } catch {
+        if (!cancelled) setEngineOk(false);
+      }
+      if (!cancelled) {
+        timer = setTimeout(bootPoll, 350);
+      }
+    };
+    bootPoll();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
   }, []);
 
   // Global IDE keyboard shortcuts (Cmd/Ctrl + K / B / J / 1..6)

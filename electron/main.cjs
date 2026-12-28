@@ -15,17 +15,25 @@ function resolveEngineLaunch() {
   const isWin = process.platform === 'win32';
   const binName = isWin ? 'sql-tools-engine.exe' : 'sql-tools-engine';
 
-  // 1. Packaged app: bundled standalone PyInstaller sidecar in Resources/engine/
+  // 1. Packaged app: prefer fast --onedir bundle, fallback to --onefile binary
   if (app.isPackaged) {
-    const packagedBin = path.join(process.resourcesPath, 'engine', binName);
-    if (fs.existsSync(packagedBin)) {
-      return { cmd: packagedBin, args: [] };
+    const packagedOnedir = path.join(process.resourcesPath, 'engine', 'sql-tools-engine', binName);
+    if (fs.existsSync(packagedOnedir)) {
+      return { cmd: packagedOnedir, args: [] };
+    }
+    const packagedOnefile = path.join(process.resourcesPath, 'engine', binName);
+    if (fs.existsSync(packagedOnefile) && fs.statSync(packagedOnefile).isFile()) {
+      return { cmd: packagedOnefile, args: [] };
     }
   }
 
-  // 2. Local pre-built standalone binary in src-tauri/binaries/
+  // 2. Local pre-built bundle in src-tauri/binaries/
+  const localOnedir = path.join(__dirname, '..', 'src-tauri', 'binaries', 'sql-tools-engine', binName);
+  if (fs.existsSync(localOnedir)) {
+    return { cmd: localOnedir, args: [] };
+  }
   const localBuilt = path.join(__dirname, '..', 'src-tauri', 'binaries', binName);
-  if (fs.existsSync(localBuilt)) {
+  if (fs.existsSync(localBuilt) && fs.statSync(localBuilt).isFile()) {
     return { cmd: localBuilt, args: [] };
   }
 
@@ -138,15 +146,18 @@ async function createWindow() {
 }
 
 app.whenReady().then(async () => {
+  // Start backend engine and show the window IMMEDIATELY (zero splash blocking!)
   startEngine();
-  const ready = await waitForEngine(45000);
-  if (!ready) {
-    dialog.showErrorBox(
-      'sql-tools 引擎启动超时',
-      '内置 Python 核心引擎未能及时就绪，请检查端口 18765 是否被占用。'
-    );
-  }
   await createWindow();
+
+  waitForEngine(30000).then((ready) => {
+    if (!ready && mainWindow && !mainWindow.isDestroyed()) {
+      dialog.showErrorBox(
+        'sql-tools 引擎启动超时',
+        '内置 Python 核心引擎未能及时就绪，请检查端口 18765 是否被占用。'
+      );
+    }
+  });
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

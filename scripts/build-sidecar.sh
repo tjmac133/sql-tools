@@ -9,10 +9,12 @@ if [ ! -x "engine/.venv/bin/pyinstaller" ]; then
   engine/.venv/bin/pip install pyinstaller
 fi
 
-echo "[sql-tools] Building standalone macOS engine binary..."
+echo "[sql-tools] Building fast --onedir macOS engine bundle..."
+rm -rf "$ROOT_DIR/src-tauri/binaries/sql-tools-engine"
 export PYINSTALLER_CONFIG_DIR="$ROOT_DIR/engine/build/pyi_cache"
 engine/.venv/bin/pyinstaller \
-  --onefile \
+  --onedir \
+  --noconfirm \
   --name sql-tools-engine \
   --distpath src-tauri/binaries \
   --workpath engine/build \

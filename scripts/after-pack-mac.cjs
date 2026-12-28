@@ -12,9 +12,12 @@ exports.default = async function afterPack(context) {
   if (context.electronPlatformName !== 'darwin') return;
   if (process.env.CSC_LINK) return; // Real Developer ID signing will run instead
 
+  const fs = require('fs');
   const appName = context.packager.appInfo.productFilename;
   const appPath = path.join(context.appOutDir, `${appName}.app`);
-  const engineBin = path.join(appPath, 'Contents', 'Resources', 'engine', 'sql-tools-engine');
+  const onedirBin = path.join(appPath, 'Contents', 'Resources', 'engine', 'sql-tools-engine', 'sql-tools-engine');
+  const onefileBin = path.join(appPath, 'Contents', 'Resources', 'engine', 'sql-tools-engine');
+  const engineBin = fs.existsSync(onedirBin) ? onedirBin : onefileBin;
 
   try {
     execFileSync('xattr', ['-cr', appPath], { stdio: 'inherit' });

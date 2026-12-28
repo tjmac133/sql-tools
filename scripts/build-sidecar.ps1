@@ -11,9 +11,11 @@ if (-not (Test-Path $PyInstaller)) {
     & $VenvPip install pyinstaller
 }
 
-Write-Host "[sql-tools] Building standalone Windows engine binary (sql-tools-engine.exe)..." -ForegroundColor Green
+Write-Host "[sql-tools] Building fast --onedir Windows engine bundle..." -ForegroundColor Green
+if (Test-Path "src-tauri\binaries\sql-tools-engine") { Remove-Item -Recurse -Force "src-tauri\binaries\sql-tools-engine" }
 & $PyInstaller `
-    --onefile `
+    --onedir `
+    --noconfirm `
     --noconsole `
     --name sql-tools-engine `
     --distpath src-tauri\binaries `

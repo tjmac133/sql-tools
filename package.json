@@ -32,6 +32,7 @@
         "from": "src-tauri/binaries",
         "to": "engine",
         "filter": [
+          "sql-tools-engine/**/*",
           "sql-tools-engine",
           "sql-tools-engine.exe"
         ]
