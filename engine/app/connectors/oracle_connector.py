@@ -253,6 +253,39 @@ class OracleConnector(BaseConnector):
         finally:
             conn.close()
 
+    def get_bulk_autocomplete_meta(self) -> List[Dict[str, Any]]:
+        """Single-connection bulk schema load for Oracle (all user tables/columns/comments)."""
+        conn = self._connect()
+        try:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                SELECT tc.table_name, tc.column_name, tc.data_type, COALESCE(cc.comments, '')
+                FROM user_tab_columns tc
+                LEFT JOIN user_col_comments cc
+                  ON cc.table_name = tc.table_name AND cc.column_name = tc.column_name
+                ORDER BY tc.table_name, tc.column_id
+                """
+            )
+            tbl_map: Dict[str, Dict[str, Any]] = {}
+            for tname, cname, dtype, cmt in cur.fetchall():
+                entry = tbl_map.setdefault(
+                    str(tname),
+                    {"name": str(tname), "object_type": "table", "row_count": None, "columns": [], "foreign_keys": []},
+                )
+                entry["columns"].append(
+                    {
+                        "name": str(cname),
+                        "data_type": str(dtype or ""),
+                        "comment": str(cmt or "").strip(),
+                        "primary_key": False,
+                        "indexed": False,
+                    }
+                )
+            return list(tbl_map.values())
+        finally:
+            conn.close()
+
     def browse_data(
         self,
         object_name: str,

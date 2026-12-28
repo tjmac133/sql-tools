@@ -20,6 +20,8 @@ DIALECT_MAP = {
     "postgres": "postgres",
     "oracle": "oracle",
     "mssql": "tsql",
+    "doris": "doris",
+    "db2": "postgres",
 }
 
 DANGEROUS_PATTERNS = [

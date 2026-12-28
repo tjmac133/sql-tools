@@ -11,6 +11,8 @@ const DB_DEFAULTS: Record<DbType, { port?: number; label: string }> = {
   postgres: { port: 5432, label: 'PostgreSQL' },
   oracle: { port: 1521, label: 'Oracle (Thin Mode)' },
   mssql: { port: 1433, label: 'SQL Server' },
+  doris: { port: 9030, label: 'Apache Doris / StarRocks' },
+  db2: { port: 50000, label: 'IBM DB2' },
   mongodb: { port: 27017, label: 'MongoDB' },
   redis: { port: 6379, label: 'Redis' },
 };

@@ -3,6 +3,8 @@
 from typing import Any, Dict
 
 from app.connectors.base import BaseConnector
+from app.connectors.db2_connector import DB2Connector
+from app.connectors.doris_connector import DorisConnector
 from app.connectors.mongo_connector import MongoConnector
 from app.connectors.mssql_connector import MSSQLConnector
 from app.connectors.mysql_connector import MySQLConnector
@@ -24,6 +26,10 @@ def get_connector(conn_record: Dict[str, Any]) -> BaseConnector:
         return OracleConnector(conn_record)
     if db_type == "mssql":
         return MSSQLConnector(conn_record)
+    if db_type == "doris":
+        return DorisConnector(conn_record)
+    if db_type == "db2":
+        return DB2Connector(conn_record)
     if db_type == "mongodb":
         return MongoConnector(conn_record)
     if db_type == "redis":

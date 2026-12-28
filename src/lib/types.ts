@@ -5,6 +5,8 @@ export type DbType =
   | 'postgres'
   | 'oracle'
   | 'mssql'
+  | 'doris'
+  | 'db2'
   | 'mongodb'
   | 'redis';
 
