@@ -34,6 +34,12 @@ export function sqlLiteral(val: unknown): string {
 }
 
 export function quoteSqlIdent(name: string, dbType?: string): string {
-  if (dbType === 'mysql' || dbType === 'mariadb') return `\`${name.replace(/`/g, '``')}\``;
-  return `"${name.replace(/"/g, '""')}"`;
+  const parts = name.split('.');
+  if (dbType === 'mysql' || dbType === 'mariadb' || dbType === 'doris') {
+    return parts.map((p) => `\`${p.replace(/`/g, '``')}\``).join('.');
+  }
+  if (dbType === 'mssql') {
+    return parts.map((p) => `[${p.replace(/\]/g, ']]')}]`).join('.');
+  }
+  return parts.map((p) => `"${p.replace(/"/g, '""')}"`).join('.');
 }
