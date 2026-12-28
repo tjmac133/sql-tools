@@ -14,6 +14,7 @@ from app.models import (
     ConnectionCreate,
     ConnectionTestRequest,
     CopilotChatRequest,
+    CopilotFeedbackRequest,
     KnowledgeDocCreate,
     KnowledgeSearchRequest,
     LLMProviderProfile,
@@ -1096,3 +1097,17 @@ def test_llm_connection(req: LLMTestRequest) -> Dict[str, Any]:
 def copilot_chat(req: CopilotChatRequest) -> Dict[str, Any]:
     _get_conn_or_404(req.connection_id)
     return copilot_agent.chat(req.connection_id, req.message, req.history, database=req.database)
+
+
+@app.post("/api/copilot/feedback")
+def copilot_feedback(req: CopilotFeedbackRequest) -> Dict[str, Any]:
+    _get_conn_or_404(req.connection_id)
+    return sag2_engine.record_copilot_feedback(
+        connection_id=req.connection_id,
+        rating=req.rating,
+        user_query=req.user_query,
+        assistant_reply=req.assistant_reply,
+        sql=req.sql,
+        correction_note=req.correction_note,
+        database=req.database,
+    )

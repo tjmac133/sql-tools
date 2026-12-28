@@ -11,6 +11,8 @@ import {
   Network,
   Send,
   ShieldAlert,
+  ThumbsDown,
+  ThumbsUp,
   Trash2,
   X,
 } from 'lucide-react';
@@ -23,6 +25,8 @@ interface MessageItem {
   content: string;
   response?: CopilotResponse;
   ts?: number;
+  feedback?: 'good' | 'bad';
+  feedbackNote?: string;
 }
 
 interface ChatSession {
@@ -103,6 +107,9 @@ export const AiCopilotDrawer: React.FC<Props> = ({
   const [showHistory, setShowHistory] = useState(false);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [badFeedbackIdx, setBadFeedbackIdx] = useState<number | null>(null);
+  const [correctionText, setCorrectionText] = useState('');
+  const [submittingFbIdx, setSubmittingFbIdx] = useState<number | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const activeSession = useMemo(
@@ -218,6 +225,56 @@ export const AiCopilotDrawer: React.FC<Props> = ({
       );
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleFeedback = async (msgIdx: number, rating: 'good' | 'bad', correctionNote?: string) => {
+    if (!connId || !activeSession) return;
+    const msg = activeSession.messages[msgIdx];
+    if (!msg || msg.role !== 'assistant') return;
+    // Find nearest preceding user prompt
+    let userQuery = activeSession.title || '数据库查询';
+    for (let i = msgIdx - 1; i >= 0; i--) {
+      if (activeSession.messages[i].role === 'user') {
+        userQuery = activeSession.messages[i].content;
+        break;
+      }
+    }
+    const primarySql =
+      msg.response?.generated_scripts?.[0]?.script ||
+      msg.response?.query_results?.[0]?.sql ||
+      msg.response?.proposals?.[0]?.statement ||
+      undefined;
+
+    setSubmittingFbIdx(msgIdx);
+    try {
+      const res = await api.copilotFeedback({
+        connection_id: connId,
+        database: database || activeSession.database,
+        rating,
+        user_query: userQuery,
+        assistant_reply: msg.content,
+        sql: primarySql,
+        correction_note: correctionNote?.trim() || undefined,
+      });
+      const targetSid = activeSession.id;
+      setSessions((prev) =>
+        prev.map((s) => {
+          if (s.id !== targetSid) return s;
+          return {
+            ...s,
+            messages: s.messages.map((m, i) =>
+              i === msgIdx ? { ...m, feedback: rating, feedbackNote: res.message } : m
+            ),
+          };
+        })
+      );
+      setBadFeedbackIdx(null);
+      setCorrectionText('');
+    } catch {
+      // ignore transient error
+    } finally {
+      setSubmittingFbIdx(null);
     }
   };
 
@@ -474,6 +531,70 @@ export const AiCopilotDrawer: React.FC<Props> = ({
                   </button>
                 </div>
               ))}
+
+              {/* Human Feedback (👍 Good / 👎 Bad) for Continuous Learning */}
+              {m.role === 'assistant' && idx > 0 && (
+                <div className="mt-2 pt-2 border-t border-slate-800/80 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={submittingFbIdx === idx}
+                        onClick={() => handleFeedback(idx, 'good')}
+                        className={`flex items-center gap-1 px-2 py-0.5 rounded text-[10px] border transition ${
+                          m.feedback === 'good'
+                            ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300 font-medium'
+                            : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-emerald-300 hover:border-emerald-500/40'
+                        }`}
+                        title="标记为好：记入当前库知识库作为正例，后续优先参考"
+                      >
+                        <ThumbsUp className="w-3 h-3" /> {m.feedback === 'good' ? '好 · 已学习' : '好'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={submittingFbIdx === idx}
+                        onClick={() => {
+                          setBadFeedbackIdx(badFeedbackIdx === idx ? null : idx);
+                          setCorrectionText('');
+                        }}
+                        className={`flex items-center gap-1 px-2 py-0.5 rounded text-[10px] border transition ${
+                          m.feedback === 'bad'
+                            ? 'bg-rose-500/20 border-rose-500/50 text-rose-300 font-medium'
+                            : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-rose-300 hover:border-rose-500/40'
+                        }`}
+                        title="标记为差：记录纠偏规则到当前库知识库，避免再犯"
+                      >
+                        <ThumbsDown className="w-3 h-3" /> {m.feedback === 'bad' ? '差 · 已纠偏' : '差'}
+                      </button>
+                    </div>
+                    {m.feedbackNote && (
+                      <span className="text-[10px] text-slate-500 truncate" title={m.feedbackNote}>
+                        已同步至当前库知识库
+                      </span>
+                    )}
+                  </div>
+
+                  {badFeedbackIdx === idx && (
+                    <div className="flex gap-1.5 pt-1">
+                      <input
+                        value={correctionText}
+                        onChange={(e) => setCorrectionText(e.target.value)}
+                        onKeyDown={(e) => e.key === 'Enter' && handleFeedback(idx, 'bad', correctionText)}
+                        placeholder="可选：说明正确表/字段或业务口径，帮助 AI 纠偏..."
+                        className="flex-1 bg-slate-900 border border-slate-700 focus:border-rose-500/60 rounded px-2 py-1 text-[10px] text-white outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={submittingFbIdx === idx}
+                        onClick={() => handleFeedback(idx, 'bad', correctionText)}
+                        className="px-2 py-1 rounded bg-rose-600/80 hover:bg-rose-500 text-white text-[10px] shrink-0"
+                      >
+                        提交纠偏
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         ))}

@@ -620,6 +620,75 @@ class SAG2Engine:
         except Exception:
             pass
 
+    def record_copilot_feedback(
+        self,
+        connection_id: str,
+        rating: str,
+        user_query: str,
+        assistant_reply: str = "",
+        sql: Optional[str] = None,
+        correction_note: Optional[str] = None,
+        database: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Persist human thumbs-up (verified exemplar) or thumbs-down (correction rule) into the active DB's knowledge base."""
+        conn_rec = self.system_db.get_connection(connection_id, include_password=False)
+        eff_db = (database or (conn_rec.get("database_name") if conn_rec else "") or "").strip()
+        short_q = user_query.strip().replace("\n", " ")[:28]
+        tags: List[str] = []
+        if eff_db:
+            tags.append(f"db:{eff_db}")
+
+        if rating == "good":
+            tags.extend(["正向反馈", "已验证SQL", "approved_sql"])
+            sql_block = f"```sql\n{sql.strip()}\n```\n\n" if sql and sql.strip() else ""
+            doc = self.system_db.upsert_knowledge_doc(
+                {
+                    "connection_id": connection_id,
+                    "title": f"[正例学习] {short_q}",
+                    "doc_type": "approved_sql",
+                    "tags": tags,
+                    "content": (
+                        f"## 用户认可的高质量问答与 SQL\n"
+                        f"- **原始需求**：{user_query.strip()}\n"
+                        + (f"- **适用数据库**：`{eff_db}`\n\n" if eff_db else "\n")
+                        + sql_block
+                        + (f"### 回答要点\n{assistant_reply.strip()[:800]}" if assistant_reply.strip() else "")
+                    ),
+                }
+            )
+            learned_msg = "已记录为正例并加入当前库知识库，后续类似问题将优先参考此写法。"
+        else:
+            tags.extend(["纠偏反馈", "避坑规则"])
+            wrong_sql = f"```sql\n{sql.strip()}\n```\n\n" if sql and sql.strip() else ""
+            note = (correction_note or "").strip() or "用户标记该回答/SQL 不符合需求，后续遇到同类问题需重新核对真实表结构与字段含义。"
+            doc = self.system_db.upsert_knowledge_doc(
+                {
+                    "connection_id": connection_id,
+                    "title": f"[纠偏规则] {short_q}",
+                    "doc_type": "business_rule",
+                    "tags": tags,
+                    "content": (
+                        f"## 负向反馈与纠偏规则（避免再次犯错）\n"
+                        f"- **原始需求**：{user_query.strip()}\n"
+                        + (f"- **适用数据库**：`{eff_db}`\n" if eff_db else "")
+                        + f"- **人工纠偏说明**：{note}\n\n"
+                        + (f"### 此前不符合需求的 SQL（请勿照搬）\n{wrong_sql}" if wrong_sql else "")
+                    ),
+                }
+            )
+            learned_msg = "已记录纠偏规则并同步到当前库知识库，后续生成 SQL 时会自动避开该错误。"
+
+        sync_res = self.sync_connection_knowledge(connection_id, database=eff_db or None)
+        self.system_db.append_audit_log(
+            actor="HUMAN_FEEDBACK",
+            action=f"COPILOT_FEEDBACK_{rating.upper()}",
+            outcome="LEARNED",
+            target=short_q,
+            connection_id=connection_id,
+            detail={"database": eff_db, "doc_id": doc["id"], "has_correction": bool(correction_note)},
+        )
+        return {"ok": True, "rating": rating, "doc": doc, "message": learned_msg, "sync": sync_res}
+
     MAX_SCHEMA_TABLES = 80
     MAX_COLS_PER_TABLE = 40
     MAX_LLM_SCHEMA_PROMPT_CHARS = 10000

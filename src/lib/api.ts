@@ -219,4 +219,17 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ connection_id, database: database || undefined, message, history }),
     }),
+  copilotFeedback: (payload: {
+    connection_id: string;
+    database?: string;
+    rating: 'good' | 'bad';
+    user_query: string;
+    assistant_reply: string;
+    sql?: string;
+    correction_note?: string;
+  }) =>
+    request<{ ok: boolean; rating: 'good' | 'bad'; message: string }>('/api/copilot/feedback', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };

@@ -274,3 +274,13 @@ class CopilotChatRequest(BaseModel):
     database: Optional[str] = None
     message: str
     history: List[Dict[str, str]] = Field(default_factory=list)
+
+
+class CopilotFeedbackRequest(BaseModel):
+    connection_id: str
+    database: Optional[str] = None
+    rating: Literal["good", "bad"]
+    user_query: str
+    assistant_reply: str = ""
+    sql: Optional[str] = None
+    correction_note: Optional[str] = None
