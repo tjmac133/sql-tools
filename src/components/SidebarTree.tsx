@@ -2,11 +2,16 @@ import React, { useMemo, useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
+  Columns3,
   Database,
   Eye,
   FolderKey,
   FunctionSquare,
   HardDrive,
+  KeyRound,
+  Link2,
+  ListTree,
+  Loader2,
   Plus,
   RefreshCw,
   Search,
@@ -16,7 +21,8 @@ import {
   Trash2,
   Zap,
 } from 'lucide-react';
-import type { ConnectionRecord, ObjectSummary } from '../lib/types';
+import { api } from '../lib/api';
+import type { ConnectionRecord, ObjectSchema, ObjectSummary } from '../lib/types';
 import { AccessBadge, EnvBadge } from './BadgeHelpers';
 import { ContextMenu, type ContextMenuItem } from './ContextMenu';
 
@@ -91,7 +97,38 @@ export const SidebarTree: React.FC<Props> = ({
     collection: true,
     key_prefix: true,
   });
+  const [expandedTables, setExpandedTables] = useState<Record<string, boolean>>({});
+  const [expandedSubgroups, setExpandedSubgroups] = useState<Record<string, boolean>>({});
+  const [schemaCache, setSchemaCache] = useState<Record<string, ObjectSchema>>({});
+  const [loadingSchema, setLoadingSchema] = useState<Record<string, boolean>>({});
   const [menu, setMenu] = useState<{ x: number; y: number; items: ContextMenuItem[] } | null>(null);
+
+  const tableKey = (connId: string, dbName: string, objName: string) => `${connId}::${dbName}::${objName}`;
+
+  const toggleTableExpand = async (connId: string, dbName: string, objName: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    const k = tableKey(connId, dbName, objName);
+    const next = !expandedTables[k];
+    setExpandedTables((prev) => ({ ...prev, [k]: next }));
+    if (next && !schemaCache[k] && !loadingSchema[k]) {
+      setLoadingSchema((prev) => ({ ...prev, [k]: true }));
+      try {
+        const sc = await api.getObjectSchema(connId, objName, dbName || undefined);
+        setSchemaCache((prev) => ({ ...prev, [k]: sc }));
+      } catch {
+        // ignore fetch errors
+      } finally {
+        setLoadingSchema((prev) => ({ ...prev, [k]: false }));
+      }
+    }
+  };
+
+  const isSubgroupOpen = (k: string, defaultOpen = true) =>
+    k in expandedSubgroups ? expandedSubgroups[k] : defaultOpen;
+
+  const toggleSubgroup = (k: string, defaultOpen = true) => {
+    setExpandedSubgroups((prev) => ({ ...prev, [k]: !isSubgroupOpen(k, defaultOpen) }));
+  };
 
   const groupedObjects = useMemo(() => {
     const low = filter.trim().toLowerCase();
@@ -338,35 +375,201 @@ export const SidebarTree: React.FC<Props> = ({
                                     <span className="text-[10px] text-slate-500 font-mono">{items.length}</span>
                                   </button>
 
-                                  {/* Level 4: Objects */}
+                                  {/* Level 4: Objects (Tables/Views are expandable to show Columns, Indexes & FKs) */}
                                   {catOpen && items.length > 0 && (
-                                    <div className="pl-3 space-y-0.5 mt-0.5">
+                                    <div className="pl-2 space-y-0.5 mt-0.5">
                                       {items.map((obj) => {
                                         const selected = obj.name === activeObjectName;
                                         const showShield = ['table', 'view', 'collection', 'key_prefix'].includes(obj.object_type);
+                                        const isExpandableObj = ['table', 'view', 'collection'].includes(obj.object_type);
+                                        const tKey = tableKey(c.id, dbName, obj.name);
+                                        const tOpen = Boolean(expandedTables[tKey]);
+                                        const tSchema = schemaCache[tKey];
+                                        const tLoading = Boolean(loadingSchema[tKey]);
+                                        const colsKey = `${tKey}::columns`;
+                                        const idxKey = `${tKey}::indexes`;
+                                        const fkKey = `${tKey}::fks`;
+
                                         return (
-                                          <button
-                                            key={`${obj.object_type}-${obj.name}`}
-                                            onClick={() => onSelectObject(obj.name, obj.object_type)}
-                                            onDoubleClick={() => onDoubleClickObject?.(obj.name, obj.object_type)}
-                                            onContextMenu={(e) => openTableMenu(e, c, dbName, obj)}
-                                            title="双击打开表数据 · 右击查看操作菜单"
-                                            className={`w-full flex items-center justify-between gap-1 px-2 py-1 rounded text-left transition ${
-                                              selected ? 'bg-sky-600/30 text-sky-100' : 'text-slate-300 hover:bg-slate-800/70'
-                                            }`}
-                                          >
-                                            <span className="text-[11px] font-mono truncate">{obj.name}</span>
-                                            {showShield && (
-                                              <div className="flex items-center gap-1 shrink-0">
-                                                {obj.access_level === 'NONE' ? (
-                                                  <ShieldAlert className="w-2.5 h-2.5 text-rose-400" />
+                                          <div key={`${obj.object_type}-${obj.name}`}>
+                                            <div
+                                              onClick={() => onSelectObject(obj.name, obj.object_type)}
+                                              onDoubleClick={() => onDoubleClickObject?.(obj.name, obj.object_type)}
+                                              onContextMenu={(e) => openTableMenu(e, c, dbName, obj)}
+                                              title="点击左侧箭头展开字段与索引 · 双击打开表数据 · 右击查看操作菜单"
+                                              className={`w-full flex items-center justify-between gap-1 px-1.5 py-1 rounded text-left cursor-pointer select-none transition ${
+                                                selected ? 'bg-sky-600/30 text-sky-100' : 'text-slate-300 hover:bg-slate-800/70'
+                                              }`}
+                                            >
+                                              <div className="flex items-center gap-1 min-w-0">
+                                                {isExpandableObj ? (
+                                                  <button
+                                                    type="button"
+                                                    onClick={(e) => toggleTableExpand(c.id, dbName, obj.name, e)}
+                                                    onDoubleClick={(e) => e.stopPropagation()}
+                                                    className="p-0.5 rounded hover:bg-slate-700/70 text-slate-400 hover:text-white shrink-0"
+                                                    title={tOpen ? '折叠字段与索引' : '展开查看字段与索引'}
+                                                  >
+                                                    {tLoading ? (
+                                                      <Loader2 className="w-3 h-3 animate-spin text-sky-400" />
+                                                    ) : tOpen ? (
+                                                      <ChevronDown className="w-3 h-3" />
+                                                    ) : (
+                                                      <ChevronRight className="w-3 h-3" />
+                                                    )}
+                                                  </button>
                                                 ) : (
-                                                  <ShieldCheck className="w-2.5 h-2.5 text-emerald-400" />
+                                                  <span className="w-4 shrink-0" />
                                                 )}
-                                                <AccessBadge level={obj.access_level} />
+                                                <span className="text-[11px] font-mono truncate">{obj.name}</span>
+                                              </div>
+                                              {showShield && (
+                                                <div className="flex items-center gap-1 shrink-0">
+                                                  {obj.access_level === 'NONE' ? (
+                                                    <ShieldAlert className="w-2.5 h-2.5 text-rose-400" />
+                                                  ) : (
+                                                    <ShieldCheck className="w-2.5 h-2.5 text-emerald-400" />
+                                                  )}
+                                                  <AccessBadge level={obj.access_level} />
+                                                </div>
+                                              )}
+                                            </div>
+
+                                            {/* Level 5 & 6: Columns, Indexes & Foreign Keys */}
+                                            {isExpandableObj && tOpen && (
+                                              <div className="pl-3 ml-2.5 border-l border-slate-800/90 my-0.5 space-y-0.5">
+                                                {tLoading && !tSchema ? (
+                                                  <div className="px-2 py-1 text-[10px] text-slate-500 flex items-center gap-1">
+                                                    <Loader2 className="w-2.5 h-2.5 animate-spin" /> 加载结构中...
+                                                  </div>
+                                                ) : tSchema ? (
+                                                  <>
+                                                    {/* Columns */}
+                                                    <div>
+                                                      <button
+                                                        type="button"
+                                                        onClick={() => toggleSubgroup(colsKey, true)}
+                                                        className="w-full flex items-center justify-between px-1.5 py-0.5 rounded text-[10px] text-slate-400 hover:text-slate-200 hover:bg-slate-800/40"
+                                                      >
+                                                        <span className="flex items-center gap-1">
+                                                          {isSubgroupOpen(colsKey, true) ? (
+                                                            <ChevronDown className="w-2.5 h-2.5" />
+                                                          ) : (
+                                                            <ChevronRight className="w-2.5 h-2.5" />
+                                                          )}
+                                                          <Columns3 className="w-2.5 h-2.5 text-sky-400" />
+                                                          字段
+                                                        </span>
+                                                        <span className="font-mono text-slate-500">{tSchema.columns.length}</span>
+                                                      </button>
+                                                      {isSubgroupOpen(colsKey, true) && (
+                                                        <div className="pl-3 space-y-0.5 mt-0.5">
+                                                          {tSchema.columns.map((col) => (
+                                                            <div
+                                                              key={col.name}
+                                                              className="flex items-center justify-between gap-1.5 px-1.5 py-0.5 rounded text-[10px] hover:bg-slate-800/40"
+                                                              title={`${col.name} (${col.data_type})${col.primary_key ? ' [主键]' : ''}${col.nullable ? '' : ' [NOT NULL]'}`}
+                                                            >
+                                                              <span className="flex items-center gap-1 min-w-0 font-mono text-slate-300">
+                                                                {col.primary_key ? (
+                                                                  <KeyRound className="w-2.5 h-2.5 text-amber-400 shrink-0" />
+                                                                ) : (
+                                                                  <span className="w-1.5 h-1.5 rounded-full bg-slate-600 shrink-0 ml-0.5" />
+                                                                )}
+                                                                <span className="truncate">{col.name}</span>
+                                                              </span>
+                                                              <span className="text-[9px] font-mono text-slate-500 truncate max-w-[72px] shrink-0">
+                                                                {col.data_type}
+                                                              </span>
+                                                            </div>
+                                                          ))}
+                                                        </div>
+                                                      )}
+                                                    </div>
+
+                                                    {/* Indexes */}
+                                                    <div>
+                                                      <button
+                                                        type="button"
+                                                        onClick={() => toggleSubgroup(idxKey, true)}
+                                                        className="w-full flex items-center justify-between px-1.5 py-0.5 rounded text-[10px] text-slate-400 hover:text-slate-200 hover:bg-slate-800/40"
+                                                      >
+                                                        <span className="flex items-center gap-1">
+                                                          {isSubgroupOpen(idxKey, true) ? (
+                                                            <ChevronDown className="w-2.5 h-2.5" />
+                                                          ) : (
+                                                            <ChevronRight className="w-2.5 h-2.5" />
+                                                          )}
+                                                          <ListTree className="w-2.5 h-2.5 text-indigo-400" />
+                                                          索引
+                                                        </span>
+                                                        <span className="font-mono text-slate-500">{tSchema.indexes.length}</span>
+                                                      </button>
+                                                      {isSubgroupOpen(idxKey, true) && (
+                                                        <div className="pl-3 space-y-0.5 mt-0.5">
+                                                          {tSchema.indexes.length === 0 ? (
+                                                            <div className="px-1.5 py-0.5 text-[10px] text-slate-600">暂无索引</div>
+                                                          ) : (
+                                                            tSchema.indexes.map((ix) => (
+                                                              <div
+                                                                key={ix.name}
+                                                                className="flex items-center justify-between gap-1 px-1.5 py-0.5 rounded text-[10px] hover:bg-slate-800/40"
+                                                                title={`${ix.name} (${ix.columns.join(', ')})${ix.unique ? ' [UNIQUE]' : ''}`}
+                                                              >
+                                                                <span className="truncate font-mono text-indigo-200/90">
+                                                                  {ix.name}
+                                                                </span>
+                                                                <span className="text-[9px] font-mono text-slate-500 truncate max-w-[80px] shrink-0">
+                                                                  ({ix.columns.join(',')})
+                                                                </span>
+                                                              </div>
+                                                            ))
+                                                          )}
+                                                        </div>
+                                                      )}
+                                                    </div>
+
+                                                    {/* Foreign Keys (if any) */}
+                                                    {tSchema.foreign_keys.length > 0 && (
+                                                      <div>
+                                                        <button
+                                                          type="button"
+                                                          onClick={() => toggleSubgroup(fkKey, false)}
+                                                          className="w-full flex items-center justify-between px-1.5 py-0.5 rounded text-[10px] text-slate-400 hover:text-slate-200 hover:bg-slate-800/40"
+                                                        >
+                                                          <span className="flex items-center gap-1">
+                                                            {isSubgroupOpen(fkKey, false) ? (
+                                                              <ChevronDown className="w-2.5 h-2.5" />
+                                                            ) : (
+                                                              <ChevronRight className="w-2.5 h-2.5" />
+                                                            )}
+                                                            <Link2 className="w-2.5 h-2.5 text-emerald-400" />
+                                                            外键
+                                                          </span>
+                                                          <span className="font-mono text-slate-500">{tSchema.foreign_keys.length}</span>
+                                                        </button>
+                                                        {isSubgroupOpen(fkKey, false) && (
+                                                          <div className="pl-3 space-y-0.5 mt-0.5">
+                                                            {tSchema.foreign_keys.map((fk, fi) => (
+                                                              <div
+                                                                key={fi}
+                                                                className="px-1.5 py-0.5 text-[10px] font-mono text-emerald-300/90 truncate"
+                                                                title={`${fk.from_column} -> ${fk.to_table}.${fk.to_column}`}
+                                                              >
+                                                                {fk.from_column} → {fk.to_table}.{fk.to_column}
+                                                              </div>
+                                                            ))}
+                                                          </div>
+                                                        )}
+                                                      </div>
+                                                    )}
+                                                  </>
+                                                ) : (
+                                                  <div className="px-2 py-1 text-[10px] text-slate-500">无法读取表结构</div>
+                                                )}
                                               </div>
                                             )}
-                                          </button>
+                                          </div>
                                         );
                                       })}
                                     </div>
