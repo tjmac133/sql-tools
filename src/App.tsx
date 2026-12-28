@@ -2,12 +2,9 @@ import React, { useEffect, useState } from 'react';
 import {
   Bot,
   Code2,
-  Database,
   GitPullRequest,
   Layers,
   Network,
-  PanelRightClose,
-  PanelRightOpen,
   Settings,
   ShieldCheck,
   Table2,
@@ -17,9 +14,11 @@ import { devLaunchCommand } from './lib/desktopBridge';
 import { downloadTextFile, pickSqlFile, quoteSqlIdent } from './lib/fileUtils';
 import type { ConnectionRecord, MutationProposal, ObjectSummary } from './lib/types';
 import { AiCopilotDrawer } from './components/AiCopilotDrawer';
+import { AppLogo } from './components/AppLogo';
 import { EnvBadge } from './components/BadgeHelpers';
 import { ConnectionModal } from './components/ConnectionModal';
 import { DataViewerTab } from './components/DataViewerTab';
+import { IconButton } from './components/IconButton';
 import { LlmSettingsModal } from './components/LlmSettingsModal';
 import { PermissionsMatrixTab } from './components/PermissionsMatrixTab';
 import { ReviewAuditCenterTab } from './components/ReviewAuditCenterTab';
@@ -242,76 +241,77 @@ export function App() {
     <div className="h-screen w-screen flex flex-col bg-slate-950 text-slate-100 overflow-hidden">
       {/* Top Toolbar */}
       <header className={`h-11 shrink-0 bg-slate-900 border-b-2 ${envRibbon} px-4 flex items-center justify-between gap-3`}>
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="flex items-center gap-2 font-bold text-sm text-white">
-            <Database className="w-4 h-4 text-sky-400" />
-            <span>sql-tools</span>
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-2 font-bold text-sm text-white" title="sql-tools — AI 数据库安全工作台">
+            <AppLogo size={26} />
+            <div className="flex flex-col leading-none">
+              <span className="tracking-tight">sql-tools</span>
+              <span className="text-[9px] font-normal text-sky-400/90 mt-0.5">AI DB Workbench</span>
+            </div>
           </div>
           {activeConn && (
-            <div className="hidden md:flex items-center gap-1.5 text-xs text-slate-300 border-l border-slate-700 pl-3">
+            <div className="hidden md:flex items-center gap-1.5 text-xs text-slate-300 border-l border-slate-700 pl-2.5">
               <EnvBadge env={activeConn.env_tag} />
-              <span className="truncate">{activeConn.name}</span>
+              <span className="truncate max-w-[140px]">{activeConn.name}</span>
             </div>
           )}
           <span
-            className={`text-[10px] px-2 py-0.5 rounded-full border ${
-              engineOk
-                ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
-                : engineOk === false
-                ? 'bg-rose-500/15 text-rose-300 border-rose-500/40'
-                : 'bg-slate-800 text-slate-400 border-slate-700'
+            title={engineOk ? '本地引擎在线' : engineOk === false ? `引擎未连接 (请运行 ${devLaunchCommand()})` : '连接引擎中...'}
+            className={`w-2 h-2 rounded-full shrink-0 ${
+              engineOk ? 'bg-emerald-400' : engineOk === false ? 'bg-rose-500' : 'bg-slate-500 animate-pulse'
             }`}
-          >
-            {engineOk ? '引擎在线' : engineOk === false ? `引擎未连接 (请运行 ${devLaunchCommand()})` : '连接引擎中...'}
-          </span>
+          />
         </div>
 
-        {/* Center Main Navigation Tabs */}
+        {/* Center Main Navigation Tabs (Icon-only with hover tooltips) */}
         <nav className="flex items-center gap-1">
           {[
             { id: 'data', label: '数据与剖析', icon: Table2 },
             { id: 'sql', label: 'SQL 工作台', icon: Code2 },
             { id: 'structure', label: '结构与关系', icon: Layers },
             { id: 'permissions', label: '授权脱敏', icon: ShieldCheck },
-            { id: 'sag2', label: '知识库', icon: Network },
-            { id: 'reviews', label: '审核中心', icon: GitPullRequest, badge: pendingCount },
+            { id: 'sag2', label: '本地知识库', icon: Network },
+            { id: 'reviews', label: '变更审核中心', icon: GitPullRequest, badge: pendingCount },
           ].map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
             return (
-              <button
+              <IconButton
                 key={tab.id}
+                tooltip={tab.label}
+                badge={tab.badge}
                 onClick={() => setActiveTab(tab.id as MainTab)}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs transition ${
-                  active ? 'bg-sky-600 text-white font-medium' : 'text-slate-400 hover:text-white hover:bg-slate-800'
+                className={`p-2 rounded-md ${
+                  active ? 'bg-sky-600 text-white shadow-sm' : 'text-slate-400 hover:text-white hover:bg-slate-800'
                 }`}
               >
-                <Icon className="w-3.5 h-3.5" />
-                <span>{tab.label}</span>
-                {tab.badge && tab.badge > 0 ? (
-                  <span className="ml-0.5 px-1.5 py-0 rounded-full text-[10px] bg-amber-500 text-slate-950 font-bold">
-                    {tab.badge}
-                  </span>
-                ) : null}
-              </button>
+                <Icon className="w-4 h-4" />
+              </IconButton>
             );
           })}
         </nav>
 
-        <div className="flex items-center gap-2">
-          <button
+        <div className="flex items-center gap-1.5">
+          <IconButton
+            tooltip="模型供应商配置"
+            tooltipAlign="right"
             onClick={() => setShowLlmModal(true)}
-            className="flex items-center gap-1 px-2.5 py-1 rounded border border-slate-700 hover:bg-slate-800 text-xs text-slate-300"
+            className="p-2 rounded-md border border-slate-700 hover:bg-slate-800 text-slate-300 hover:text-white"
           >
-            <Settings className="w-3.5 h-3.5" /> 模型
-          </button>
-          <button
+            <Settings className="w-4 h-4" />
+          </IconButton>
+          <IconButton
+            tooltip={showCopilot ? '收起 AI 助手' : '展开 AI 助手'}
+            tooltipAlign="right"
             onClick={() => setShowCopilot(!showCopilot)}
-            className="flex items-center gap-1 px-2.5 py-1 rounded bg-sky-600/20 hover:bg-sky-600/35 border border-sky-500/40 text-xs text-sky-200"
+            className={`p-2 rounded-md border ${
+              showCopilot
+                ? 'bg-sky-600/25 border-sky-500/50 text-sky-200'
+                : 'border-slate-700 hover:bg-slate-800 text-slate-300 hover:text-white'
+            }`}
           >
-            {showCopilot ? <PanelRightClose className="w-3.5 h-3.5" /> : <PanelRightOpen className="w-3.5 h-3.5" />}
-            <Bot className="w-3.5 h-3.5" /> AI
-          </button>
+            <Bot className="w-4 h-4" />
+          </IconButton>
         </div>
       </header>
 

@@ -4,6 +4,7 @@ import { api } from '../lib/api';
 import { downloadTextFile, pickSqlFile, quoteSqlIdent, sqlLiteral } from '../lib/fileUtils';
 import type { ColumnProfile, MutationProposal, ObjectSchema } from '../lib/types';
 import { ContextMenu, type ContextMenuItem } from './ContextMenu';
+import { IconButton } from './IconButton';
 
 interface Props {
   connId: string;
@@ -283,15 +284,16 @@ export const DataViewerTab: React.FC<Props> = ({
               const Icon = tab.icon;
               const active = viewMode === tab.id;
               return (
-                <button
+                <IconButton
                   key={tab.id}
+                  tooltip={tab.label}
                   onClick={() => setViewMode(tab.id as typeof viewMode)}
-                  className={`flex items-center gap-1 px-2.5 py-1 text-[11px] transition ${
-                    active ? 'bg-sky-600 text-white' : 'text-slate-400 hover:text-white'
+                  className={`p-1.5 ${
+                    active ? 'bg-sky-600 text-white' : 'text-slate-400 hover:text-white hover:bg-slate-800'
                   }`}
                 >
-                  <Icon className="w-3 h-3" /> {tab.label}
-                </button>
+                  <Icon className="w-3.5 h-3.5" />
+                </IconButton>
               );
             })}
           </div>
@@ -310,43 +312,44 @@ export const DataViewerTab: React.FC<Props> = ({
                   className="bg-slate-950 border border-slate-800 rounded pl-6 pr-2 py-1 text-[11px] font-mono text-slate-200 w-44 outline-none focus:border-sky-500"
                 />
               </div>
-              <button
+              <IconButton
+                tooltip="新增一行数据（需审核）"
                 onClick={openInsertRow}
-                className="flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-emerald-300"
-                title="新增一行数据"
+                className="p-1.5 rounded bg-slate-800 hover:bg-slate-700 text-emerald-300"
               >
-                <Plus className="w-3 h-3" /> 新增
-              </button>
-              <button
+                <Plus className="w-3.5 h-3.5" />
+              </IconButton>
+              <IconButton
+                tooltip="导出当前表 SQL"
                 onClick={() => handleExportSql(true)}
-                className="flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200"
-                title="导出当前表 SQL"
+                className="p-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200"
               >
-                <Download className="w-3 h-3" /> 导出SQL
-              </button>
-              <button
+                <Download className="w-3.5 h-3.5" />
+              </IconButton>
+              <IconButton
+                tooltip="导入 SQL 文件"
                 onClick={handleImportSql}
-                className="flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200"
-                title="导入 SQL 文件"
+                className="p-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200"
               >
-                <Upload className="w-3 h-3" /> 导入SQL
-              </button>
-              <button
+                <Upload className="w-3.5 h-3.5" />
+              </IconButton>
+              <IconButton
+                tooltip="备份当前数据库"
                 onClick={handleBackup}
-                className="flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-sky-300"
-                title="备份当前数据库"
+                className="p-1.5 rounded bg-slate-800 hover:bg-slate-700 text-sky-300"
               >
-                <HardDriveDownload className="w-3 h-3" /> 备份
-              </button>
+                <HardDriveDownload className="w-3.5 h-3.5" />
+              </IconButton>
             </>
           )}
-          <button
+          <IconButton
+            tooltip="刷新数据"
+            tooltipAlign="right"
             onClick={() => (viewMode === 'profile' ? loadProfile() : loadData())}
             className="p-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300"
-            title="刷新"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-          </button>
+          </IconButton>
         </div>
       </div>
 

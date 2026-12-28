@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api';
 import type { KnowledgeDoc, SAG2SearchResult } from '../lib/types';
+import { IconButton } from './IconButton';
 
 interface Props {
   connId: string;
@@ -358,28 +359,33 @@ export const Sag2KnowledgeTab: React.FC<Props> = ({ connId, database }) => {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <button
+            <div className="flex items-center gap-1.5">
+              <IconButton
+                tooltip={learning ? '正在构建知识库...' : '用大模型构建当前库表结构知识库'}
+                tooltipAlign="right"
                 onClick={handleBuildDataKnowledge}
                 disabled={learning || !connId}
-                className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-medium text-white shadow-sm shadow-emerald-950/50 transition disabled:opacity-50"
+                className="p-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm shadow-emerald-950/50 disabled:opacity-50"
               >
-                <BrainCircuit className={`w-3.5 h-3.5 ${learning ? 'animate-pulse' : ''}`} />
-                {learning ? '正在构建知识库...' : '用大模型构建知识库'}
-              </button>
-              <button
+                <BrainCircuit className={`w-4 h-4 ${learning ? 'animate-pulse' : ''}`} />
+              </IconButton>
+              <IconButton
+                tooltip="新增业务口径文档"
+                tooltipAlign="right"
                 onClick={() => setShowAdd(!showAdd)}
-                className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-700 bg-slate-800/60 hover:bg-slate-800 text-xs text-slate-200 transition"
+                className="p-2 rounded-lg border border-slate-700 bg-slate-800/60 hover:bg-slate-800 text-slate-200"
               >
-                <Plus className="w-3.5 h-3.5" /> 新增业务口径
-              </button>
-              <button
+                <Plus className="w-4 h-4" />
+              </IconButton>
+              <IconButton
+                tooltip="重建当前库知识索引"
+                tooltipAlign="right"
                 onClick={handleSync}
                 disabled={syncing || !connId}
-                className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-sky-500/30 bg-sky-500/10 hover:bg-sky-500/20 text-xs font-medium text-sky-300 transition disabled:opacity-50"
+                className="p-2 rounded-lg border border-sky-500/30 bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 disabled:opacity-50"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} /> 重建索引
-              </button>
+                <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
+              </IconButton>
             </div>
           </div>
 

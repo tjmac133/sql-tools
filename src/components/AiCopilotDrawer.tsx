@@ -19,6 +19,7 @@ import {
 import { api } from '../lib/api';
 import type { CopilotResponse, MutationProposal } from '../lib/types';
 import { RiskBadge, StatusBadge, renderSimpleMarkdown } from './BadgeHelpers';
+import { IconButton } from './IconButton';
 
 interface MessageItem {
   role: 'user' | 'assistant';
@@ -298,31 +299,41 @@ export const AiCopilotDrawer: React.FC<Props> = ({
             )}
           </div>
           <div className="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
+            <IconButton
+              tooltip="同步当前库表结构与表关系知识（不含行数据）"
+              tooltipAlign="right"
+              onClick={() => sendMessage('分析当前数据库并建立表结构知识')}
+              disabled={loading || !connId}
+              className="p-1.5 rounded bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-emerald-200 disabled:opacity-40"
+            >
+              <BrainCircuit className="w-3.5 h-3.5" />
+            </IconButton>
+            <IconButton
+              tooltip="开启新对话"
+              tooltipAlign="right"
               onClick={handleNewChat}
               disabled={loading}
-              className="flex items-center gap-1 px-2 py-1 rounded bg-sky-600/20 hover:bg-sky-600/35 border border-sky-500/35 text-[11px] text-sky-200 disabled:opacity-40 transition"
-              title="开启一段新对话"
+              className="p-1.5 rounded bg-sky-600/20 hover:bg-sky-600/35 border border-sky-500/35 text-sky-200 disabled:opacity-40"
             >
-              <MessageSquarePlus className="w-3.5 h-3.5" /> 新对话
-            </button>
-            <button
-              type="button"
+              <MessageSquarePlus className="w-3.5 h-3.5" />
+            </IconButton>
+            <IconButton
+              tooltip={`历史对话 (${sessions.length})`}
+              tooltipAlign="right"
+              badge={sessions.length > 1 ? sessions.length : undefined}
               onClick={() => setShowHistory((v) => !v)}
-              className={`flex items-center gap-1 px-2 py-1 rounded border text-[11px] transition ${
+              className={`p-1.5 rounded border ${
                 showHistory
                   ? 'bg-slate-800 border-sky-500/50 text-sky-300'
                   : 'bg-slate-950/60 border-slate-700 hover:bg-slate-800 text-slate-300'
               }`}
-              title="查看历史对话"
             >
-              <History className="w-3.5 h-3.5" /> 历史 ({sessions.length})
-            </button>
+              <History className="w-3.5 h-3.5" />
+            </IconButton>
           </div>
         </div>
 
-        {/* Active session title + quick learn action */}
+        {/* Active session title */}
         <div className="flex items-center justify-between gap-2">
           <span
             className="text-[11px] text-slate-400 truncate flex-1"
@@ -330,15 +341,6 @@ export const AiCopilotDrawer: React.FC<Props> = ({
           >
             当前：{activeSession?.title || '新对话'}
           </span>
-          <button
-            type="button"
-            onClick={() => sendMessage('分析当前数据库并建立表结构知识')}
-            disabled={loading || !connId}
-            className="flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 text-[10px] text-emerald-200 disabled:opacity-40 shrink-0 transition"
-            title="采集当前库的表信息、字段、索引与表关系（不含行数据），受上下文限制保护"
-          >
-            <BrainCircuit className="w-3 h-3" /> 同步表结构知识
-          </button>
         </div>
       </div>
 

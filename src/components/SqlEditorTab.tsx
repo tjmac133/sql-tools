@@ -4,6 +4,7 @@ import { api } from '../lib/api';
 import { modKeyLabel } from '../lib/desktopBridge';
 import type { AutocompleteMeta, ConnectionRecord, MutationProposal, QueryResult, SqlHintItem } from '../lib/types';
 import { EnvBadge } from './BadgeHelpers';
+import { IconButton } from './IconButton';
 import { SqlCodeEditor } from './SqlCodeEditor';
 
 export interface QueryTabState {
@@ -272,13 +273,13 @@ export const SqlEditorTab: React.FC<Props> = ({
             </div>
           );
         })}
-        <button
+        <IconButton
+          tooltip="新建 SQL 查询窗口"
           onClick={addNewTab}
-          className="flex items-center gap-1 px-2.5 py-1 mb-1 rounded bg-sky-600/20 hover:bg-sky-600/35 text-sky-300 text-xs shrink-0"
-          title="新建 SQL 查询窗口"
+          className="p-1.5 mb-1 rounded bg-sky-600/20 hover:bg-sky-600/35 text-sky-300 shrink-0"
         >
-          <Plus className="w-3.5 h-3.5" /> 新建查询
-        </button>
+          <Plus className="w-3.5 h-3.5" />
+        </IconButton>
       </div>
 
       {/* Main Editor Body */}
@@ -326,29 +327,30 @@ export const SqlEditorTab: React.FC<Props> = ({
               </div>
             )}
 
-            <button
+            <IconButton
+              tooltip={`运行只读查询 (${modKeyLabel()}+Enter)`}
               onClick={() => runQuery()}
               disabled={activeTab.running || !activeConnId}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-xs font-medium text-white"
+              className="p-2 rounded bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white"
             >
               <Play className="w-3.5 h-3.5" />
-              运行查询 ({modKeyLabel()}+Enter)
-            </button>
-            <button
+            </IconButton>
+            <IconButton
+              tooltip="提交变更预演与人工审批（写操作安全通道）"
               onClick={proposeMutation}
               disabled={activeTab.running || !activeConnId}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-amber-600/90 hover:bg-amber-500 disabled:opacity-40 text-xs font-medium text-white"
+              className="p-2 rounded bg-amber-600/90 hover:bg-amber-500 disabled:opacity-40 text-white"
             >
               <GitCommitHorizontal className="w-3.5 h-3.5" />
-              提交变更预演与审批
-            </button>
-            <button
+            </IconButton>
+            <IconButton
+              tooltip="固定当前结果集以便对比"
               onClick={pinCurrent}
               disabled={!activeTab.result}
-              className="flex items-center gap-1 px-2.5 py-1.5 rounded border border-slate-700 hover:bg-slate-800 disabled:opacity-40 text-xs text-slate-200"
+              className="p-2 rounded border border-slate-700 hover:bg-slate-800 disabled:opacity-40 text-slate-200"
             >
-              <Pin className="w-3 h-3" /> 固定结果集
-            </button>
+              <Pin className="w-3.5 h-3.5" />
+            </IconButton>
           </div>
 
           <div className="flex items-center gap-2 text-[11px] text-slate-400">
@@ -367,15 +369,15 @@ export const SqlEditorTab: React.FC<Props> = ({
               </span>
             ) : null}
             {activeConnId && (
-              <button
-                type="button"
+              <IconButton
+                tooltip="刷新当前数据库的表/字段补全缓存"
+                tooltipAlign="right"
                 onClick={() => fetchMeta(activeConnId, activeDbName, true)}
                 disabled={metaLoading}
-                className="flex items-center gap-1 px-1.5 py-0.5 rounded border border-slate-700 hover:bg-slate-800 text-slate-300 disabled:opacity-40"
-                title="刷新当前数据库的表/字段自动补全缓存"
+                className="p-1.5 rounded border border-slate-700 hover:bg-slate-800 text-slate-300 disabled:opacity-40"
               >
-                <RefreshCw className={`w-3 h-3 ${metaLoading ? 'animate-spin' : ''}`} /> 刷新提示
-              </button>
+                <RefreshCw className={`w-3.5 h-3.5 ${metaLoading ? 'animate-spin' : ''}`} />
+              </IconButton>
             )}
             <span className="hidden xl:inline text-slate-500">
               <code className="text-sky-300">Ctrl+Space</code> 唤起补全
