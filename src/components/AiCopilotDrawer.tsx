@@ -231,6 +231,14 @@ export const AiCopilotDrawer: React.FC<Props> = ({
           <div className="flex items-center gap-1.5 text-xs font-semibold text-white min-w-0">
             <Bot className="w-4 h-4 text-sky-400 shrink-0" />
             <span className="truncate">AI 助手</span>
+            {database && (
+              <span
+                className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-mono text-emerald-300 truncate max-w-[110px]"
+                title={`当前知识库与查询作用域：${database}（不跨库）`}
+              >
+                {database}
+              </span>
+            )}
           </div>
           <div className="flex items-center gap-1 shrink-0">
             <button

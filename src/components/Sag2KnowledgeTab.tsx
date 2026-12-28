@@ -208,7 +208,9 @@ export const Sag2KnowledgeTab: React.FC<Props> = ({ connId, database }) => {
   const [newTitle, setNewTitle] = useState('');
   const [newContent, setNewContent] = useState('');
   const [newTags, setNewTags] = useState('');
-  const [docFilter, setDocFilter] = useState<'all' | 'current_db' | 'data_profile' | 'business_rule' | 'approved_sql'>('all');
+  const [docFilter, setDocFilter] = useState<'all' | 'current_db' | 'data_profile' | 'business_rule' | 'approved_sql'>(
+    database ? 'current_db' : 'all'
+  );
   const [docKeyword, setDocKeyword] = useState('');
   const [expandedDocId, setExpandedDocId] = useState<string | null>(null);
 
@@ -273,15 +275,19 @@ export const Sag2KnowledgeTab: React.FC<Props> = ({ connId, database }) => {
 
   const handleCreateDoc = async () => {
     if (!newTitle.trim() || !newContent.trim()) return;
+    const userTags = newTags
+      .split(',')
+      .map((t) => t.trim())
+      .filter(Boolean);
+    if (database && !userTags.some((t) => t.toLowerCase() === `db:${database.toLowerCase()}`)) {
+      userTags.push(`db:${database}`);
+    }
     await api.createKnowledgeDoc({
       connection_id: connId,
       title: newTitle.trim(),
       doc_type: 'business_rule',
       content: newContent.trim(),
-      tags: newTags
-        .split(',')
-        .map((t) => t.trim())
-        .filter(Boolean),
+      tags: userTags,
     });
     setNewTitle('');
     setNewContent('');

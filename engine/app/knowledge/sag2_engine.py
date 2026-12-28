@@ -252,7 +252,30 @@ class SAG2Engine:
                 authorized_names.append(name)
                 authorized_set.add(name.lower())
 
-        docs = self.system_db.list_knowledge_docs(connection_id)
+        active_db = (database or conn_rec.get("database_name") or "").strip()
+        active_db_low = active_db.lower()
+        expected_profile_id = f"doc_auto_profile_{connection_id}_{_safe_filename(active_db)}" if active_db else ""
+
+        def _doc_matches_active_db(doc: Dict[str, Any]) -> bool:
+            if not active_db_low:
+                return True
+            doc_id = str(doc.get("id") or "")
+            doc_type = str(doc.get("doc_type") or "")
+            tags_low = [str(t).strip().lower() for t in (doc.get("tags") or [])]
+
+            # Explicit db:<name> tag scopes any business_rule / approved_sql to that exact DB
+            db_tags = [t[3:] for t in tags_low if t.startswith("db:") and len(t) > 3]
+            if db_tags:
+                return active_db_low in db_tags
+
+            # Auto-generated schema profile docs MUST strictly match the active database only
+            if doc_type == "data_profile" or doc_id.startswith(f"doc_auto_profile_{connection_id}_"):
+                if expected_profile_id and doc_id == expected_profile_id:
+                    return True
+                return active_db_low in tags_low
+            return True
+
+        docs = [d for d in self.system_db.list_knowledge_docs(connection_id) if _doc_matches_active_db(d)]
         virtual_rels = self.system_db.list_virtual_relations(connection_id)
 
         indexed_schemas = 0
@@ -421,11 +444,20 @@ class SAG2Engine:
     ) -> Dict[str, Any]:
         """Execute embedding-free BM25 Hop-1 + Entity/Relation Graph Hop-2 retrieval on this DB's local SAG2."""
         t0 = time.perf_counter()
+        conn_rec = self.system_db.get_connection(connection_id, include_password=False)
+        eff_db = (database or (conn_rec.get("database_name") if conn_rec else "") or "").strip() or None
+        expected_profile_id = f"doc_auto_profile_{connection_id}_{_safe_filename(eff_db)}" if eff_db else ""
         tmap, _ = self.system_db.get_permissions(connection_id)
 
         def _is_chunk_allowed(row: sqlite3.Row) -> bool:
             if row["source_type"] == "schema":
                 return tmap.get(row["source_ref"].lower(), "READ_DATA") != "NONE"
+            # Strictly prevent cross-database profile leakage even on legacy index files
+            if expected_profile_id and (
+                row["source_type"] == "data_profile"
+                or str(row["source_ref"] or "").startswith(f"doc_auto_profile_{connection_id}_")
+            ):
+                return str(row["source_ref"] or "") == expected_profile_id
             return True
 
         terms = extract_query_terms(query)
@@ -434,13 +466,13 @@ class SAG2Engine:
         activated_entities: Set[str] = set()
 
         with self._lock:
-            conn = self._connect(connection_id, database)
+            conn = self._connect(connection_id, eff_db)
             try:
                 cnt = conn.execute("SELECT COUNT(*) FROM sag2_chunks").fetchone()[0]
                 if cnt == 0:
                     conn.close()
-                    self.sync_connection_knowledge(connection_id, database=database)
-                    conn = self._connect(connection_id, database)
+                    self.sync_connection_knowledge(connection_id, database=eff_db)
+                    conn = self._connect(connection_id, eff_db)
 
                 # Hop 1: FTS5 BM25 lexical matching
                 if terms:
@@ -566,7 +598,7 @@ class SAG2Engine:
         return {
             "query": query,
             "backend_mode": self.backend_mode,
-            "index_file": str(self.db_file_for(connection_id, database)),
+            "index_file": str(self.db_file_for(connection_id, eff_db)),
             "latency_ms": round((time.perf_counter() - t0) * 1000, 2),
             "hops": hops,
             "activated_entities": sorted(activated_entities)[:25],

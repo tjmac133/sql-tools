@@ -235,12 +235,13 @@ class CopilotAgent:
             total_chars += len(block)
         context_text = "\n\n".join(context_parts)
 
+        active_db_label = database or "当前默认库"
         messages: List[Dict[str, Any]] = [
             {
                 "role": "system",
                 "content": (
-                    "你是 sql-tools 内置数据库 AI 助手，工作在严格安全与上下文受控模式下：\n"
-                    "1. 下方知识库仅提供**表结构、字段、索引与表关系**（不含表内行数据）；请严格依据真实表名与字段名编写准确 SQL（使用 ```sql 代码块输出）。\n"
+                    f"你是 sql-tools 内置数据库 AI 助手，当前操作的唯一目标数据库为 `{active_db_label}`（严禁跨库引用或猜测其他数据库的表和字段）：\n"
+                    "1. 下方知识库仅提供当前数据库的**表结构、字段、索引与表关系**（不含表内行数据）；请严格依据真实表名与字段名编写准确 SQL（使用 ```sql 代码块输出）。\n"
                     "2. 若需查看具体行数据、枚举值或统计结果，可调用 `execute_authorized_readonly_query` 按需单独查询（返回给上下文的数据受行数与字符上限限制）。\n"
                     "3. 你没有任何直接写库权限，遇到修改/更新/删除/建表请求时，必须先只读查清目标数据，再调用 `propose_data_modification` 提交人工审核提案。\n\n"
                     f"{context_text}"
