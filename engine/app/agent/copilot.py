@@ -365,7 +365,16 @@ class CopilotAgent:
 
         # Support Anthropic native Messages API if api_format == 'anthropic'
         if llm.get("api_format") == "anthropic":
-            return self._chat_with_anthropic(connection_id, message, history, sag2_res, sag2_refs, llm, context_text)
+            return self._chat_with_anthropic(
+                connection_id,
+                message,
+                history,
+                sag2_res,
+                sag2_refs,
+                llm,
+                messages[0]["content"],
+                database=database,
+            )
 
         query_results: List[Dict[str, Any]] = []
         proposals: List[Dict[str, Any]] = []
@@ -474,9 +483,10 @@ class CopilotAgent:
         sag2_res: Dict[str, Any],
         sag2_refs: List[str],
         llm: Dict[str, Any],
-        context_text: str,
+        sys_prompt: str,
+        database: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Native Anthropic /v1/messages adapter with tool calling."""
+        """Native Anthropic /v1/messages adapter with strict per-database scoping & tool calling."""
         base = llm["base_url"].rstrip("/")
         if base.endswith("/messages"):
             url = base
@@ -504,11 +514,9 @@ class CopilotAgent:
             }
             for t in AGENT_TOOLS
         ]
-        sys_prompt = (
-            "你是 sql-tools 数据库 AI 助手。严格遵守只读授权与敏感脱敏，修改数据必须调用 propose_data_modification 提交人工审核。\n\n"
-            f"SAG2 多跳证据:\n{context_text}"
-        )
-        messages: List[Dict[str, Any]] = [{"role": h.get("role", "user"), "content": h.get("content", "")} for h in history[-6:]]
+        messages: List[Dict[str, Any]] = [
+            {"role": h.get("role", "user"), "content": (h.get("content") or "")[:1500]} for h in history[-6:]
+        ]
         messages.append({"role": "user", "content": message})
 
         query_results: List[Dict[str, Any]] = []
@@ -517,19 +525,19 @@ class CopilotAgent:
         final_reply = ""
 
         for _ in range(4):
-            resp = httpx.post(
-                url,
-                headers=headers,
-                json={
-                    "model": llm["model"],
-                    "max_tokens": 2048,
-                    "temperature": llm.get("temperature", 0.1),
-                    "system": sys_prompt,
-                    "messages": messages,
-                    "tools": anthropic_tools,
-                },
-                timeout=30.0,
-            )
+            with httpx.Client(http2=False, timeout=httpx.Timeout(90.0, connect=15.0)) as client:
+                resp = client.post(
+                    url,
+                    headers=headers,
+                    json={
+                        "model": llm["model"],
+                        "max_tokens": 2048,
+                        "temperature": llm.get("temperature", 0.1),
+                        "system": sys_prompt,
+                        "messages": messages,
+                        "tools": anthropic_tools,
+                    },
+                )
             resp.raise_for_status()
             data = resp.json()
             blocks = data.get("content") or []
@@ -546,13 +554,26 @@ class CopilotAgent:
                 fn = tu["name"]
                 args = tu.get("input") or {}
                 if fn == "search_sag2_knowledge":
-                    out = self.sag2_engine.search_multihop(args.get("query", message), connection_id, max_hops=2, top_k=5)
+                    out = self.sag2_engine.search_multihop(
+                        args.get("query", message), connection_id, max_hops=2, top_k=5, database=database
+                    )
+                    tool_out: Dict[str, Any] = out
                 elif fn == "execute_authorized_readonly_query":
-                    out = self._run_readonly_tool(connection_id, args.get("sql", ""))
+                    out = self._run_readonly_tool(connection_id, args.get("sql", ""), database=database)
                     if out.get("ok"):
                         query_results.append(out)
-                    elif out.get("blocked"):
-                        blocked_events.append(out)
+                        tool_out = {
+                            "ok": True,
+                            "sql": out["sql"],
+                            "columns": out["columns"],
+                            "row_count": out["row_count"],
+                            "rows_sample_for_context": out["rows"][:20],
+                            "truncated_in_context": max(0, len(out["rows"]) - 20),
+                        }
+                    else:
+                        if out.get("blocked"):
+                            blocked_events.append(out)
+                        tool_out = out
                 elif fn == "propose_data_modification":
                     out = self._run_propose_tool(
                         connection_id, args.get("sql", ""), args.get("title", "AI 变更提案"), args.get("business_intent", message), sag2_refs
@@ -561,15 +582,16 @@ class CopilotAgent:
                         proposals.append(out["proposal"])
                     elif out.get("blocked"):
                         blocked_events.append(out)
+                    tool_out = out
                 elif fn == "build_database_data_knowledge":
-                    out = self.sag2_engine.build_data_knowledge_from_db(connection_id)
+                    tool_out = self.sag2_engine.build_data_knowledge_from_db(connection_id, use_llm=True, database=database)
                 else:
-                    out = {"ok": False, "error": f"未知工具: {fn}"}
+                    tool_out = {"ok": False, "error": f"未知工具: {fn}"}
                 tool_results.append(
                     {
                         "type": "tool_result",
                         "tool_use_id": tu["id"],
-                        "content": json.dumps(out, ensure_ascii=False, default=str)[:6000],
+                        "content": json.dumps(tool_out, ensure_ascii=False, default=str)[:3000],
                     }
                 )
             messages.append({"role": "user", "content": tool_results})
@@ -578,7 +600,7 @@ class CopilotAgent:
             "mode": f"anthropic:{llm['model']}",
             "reply": final_reply or "已完成检索与处理，请查看下方结果或审核单。",
             "sag2_trace": sag2_res,
-            "generated_scripts": self._extract_scripts_from_reply(final_reply, sag2_res, connection_id, message),
+            "generated_scripts": self._extract_scripts_from_reply(final_reply, sag2_res, connection_id, message, database=database),
             "query_results": query_results,
             "proposals": proposals,
             "blocked_events": blocked_events,
