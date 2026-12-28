@@ -28,13 +28,16 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     let message = `HTTP ${res.status}`;
-    try {
-      const data = await res.json();
-      if (typeof data.detail === 'string') message = data.detail;
-      else if (data.detail?.message) message = data.detail.message;
-      else message = JSON.stringify(data.detail || data);
-    } catch {
-      message = await res.text();
+    const rawText = await res.text().catch(() => '');
+    if (rawText) {
+      try {
+        const data = JSON.parse(rawText);
+        if (typeof data.detail === 'string') message = data.detail;
+        else if (data.detail?.message) message = data.detail.message;
+        else message = JSON.stringify(data.detail || data);
+      } catch {
+        message = rawText.slice(0, 400);
+      }
     }
     throw new Error(message);
   }
