@@ -3,7 +3,9 @@ import {
   ArrowUpRight,
   Bot,
   BrainCircuit,
+  Check,
   Code2,
+  Copy,
   History,
   Loader2,
   MessageSquare,
@@ -11,6 +13,7 @@ import {
   Network,
   Send,
   ShieldAlert,
+  Sparkles,
   ThumbsDown,
   ThumbsUp,
   Trash2,
@@ -86,6 +89,7 @@ function formatSessionTime(ts: number): string {
 }
 
 interface Props {
+  width?: number;
   connId: string;
   database?: string;
   onInspectProposal: (prop: MutationProposal) => void;
@@ -95,6 +99,7 @@ interface Props {
 }
 
 export const AiCopilotDrawer: React.FC<Props> = ({
+  width = 400,
   connId,
   database,
   onInspectProposal,
@@ -113,7 +118,14 @@ export const AiCopilotDrawer: React.FC<Props> = ({
   const [badFeedbackIdx, setBadFeedbackIdx] = useState<number | null>(null);
   const [correctionText, setCorrectionText] = useState('');
   const [submittingFbIdx, setSubmittingFbIdx] = useState<number | null>(null);
+  const [copiedScriptKey, setCopiedScriptKey] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  const copyScript = (key: string, code: string) => {
+    navigator.clipboard?.writeText(code).catch(() => {});
+    setCopiedScriptKey(key);
+    setTimeout(() => setCopiedScriptKey(null), 1400);
+  };
 
   const activeSession = useMemo(
     () => sessions.find((s) => s.id === activeSessionId) || sessions[0],
@@ -288,7 +300,7 @@ export const AiCopilotDrawer: React.FC<Props> = ({
   const messages = activeSession?.messages || [];
 
   return (
-    <aside className="w-[390px] shrink-0 bg-slate-900 border-l border-slate-800 flex flex-col relative">
+    <aside style={{ width }} className="shrink-0 bg-slate-900 border-l border-slate-800 flex flex-col relative">
       {/* Header */}
       <div className="px-3 py-2 border-b border-slate-800 space-y-2">
         <div className="flex items-center justify-between gap-2">
@@ -508,12 +520,26 @@ export const AiCopilotDrawer: React.FC<Props> = ({
                       </pre>
                       <div className="px-2.5 py-1.5 bg-slate-900/60 border-t border-slate-800 flex items-center justify-between gap-2">
                         <span className="text-[10px] text-slate-400 truncate">{sc.explanation}</span>
-                        <button
-                          onClick={() => onOpenSqlInNewTab(sc.script, connId, sc.title.slice(0, 14))}
-                          className="flex items-center gap-0.5 px-2 py-0.5 rounded bg-sky-600 hover:bg-sky-500 text-white text-[10px] shrink-0"
-                        >
-                          <Code2 className="w-3 h-3" /> 新标签打开
-                        </button>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => copyScript(`${idx}-${si}`, sc.script)}
+                            className="flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px]"
+                            title="复制 SQL"
+                          >
+                            {copiedScriptKey === `${idx}-${si}` ? (
+                              <Check className="w-3 h-3 text-emerald-400" />
+                            ) : (
+                              <Copy className="w-3 h-3" />
+                            )}
+                          </button>
+                          <button
+                            onClick={() => onOpenSqlInNewTab(sc.script, connId, sc.title.slice(0, 14))}
+                            className="flex items-center gap-0.5 px-2 py-0.5 rounded bg-sky-600 hover:bg-sky-500 text-white text-[10px]"
+                          >
+                            <Code2 className="w-3 h-3" /> 新标签打开
+                          </button>
+                        </div>
                       </div>
                     </div>
                   ))}
@@ -611,25 +637,53 @@ export const AiCopilotDrawer: React.FC<Props> = ({
             <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-400" /> 多跳检索与数据分析中...
           </div>
         )}
+        {/* Quick-start prompt chips on a fresh conversation */}
+        {messages.length === 1 && connId && !loading && (
+          <div className="flex flex-wrap gap-1.5 pt-1">
+            {[
+              '梳理当前库核心表结构与关联关系',
+              '帮我写一条按月汇总统计 SQL',
+              '检查当前库哪些表缺少索引或注释',
+            ].map((q) => (
+              <button
+                key={q}
+                type="button"
+                onClick={() => sendMessage(q)}
+                className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-950 border border-slate-800 hover:border-sky-500/50 text-[10px] text-slate-300 hover:text-sky-200 transition"
+              >
+                <Sparkles className="w-2.5 h-2.5 text-sky-400 shrink-0" />
+                {q}
+              </button>
+            ))}
+          </div>
+        )}
         <div ref={messagesEndRef} />
       </div>
 
-      {/* Input */}
-      <div className="p-3 border-t border-slate-800 flex gap-2">
-        <input
+      {/* Multi-line Input (Enter to send, Shift+Enter for newline) */}
+      <div className="p-2.5 border-t border-slate-800 flex items-end gap-2">
+        <textarea
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && sendMessage(input)}
-          placeholder="自然语言查库、学习数据知识、帮写/优化 SQL..."
-          className="flex-1 bg-slate-950 border border-slate-700 rounded-md px-3 py-2 text-xs text-white outline-none focus:border-sky-500"
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault();
+              sendMessage(input);
+            }
+          }}
+          rows={2}
+          placeholder="自然语言查库、帮写/优化 SQL（Enter 发送，Shift+Enter 换行）..."
+          className="flex-1 bg-slate-950 border border-slate-700 rounded-md px-3 py-1.5 text-xs text-white outline-none focus:border-sky-500 resize-none leading-relaxed"
         />
-        <button
+        <IconButton
+          tooltip="发送消息 (Enter)"
+          tooltipAlign="right"
           onClick={() => sendMessage(input)}
-          disabled={loading}
-          className="px-3 py-2 rounded-md bg-sky-600 hover:bg-sky-500 text-white disabled:opacity-50"
+          disabled={loading || !input.trim()}
+          className="p-2.5 rounded-md bg-sky-600 hover:bg-sky-500 text-white disabled:opacity-40 shrink-0"
         >
           <Send className="w-3.5 h-3.5" />
-        </button>
+        </IconButton>
       </div>
     </aside>
   );

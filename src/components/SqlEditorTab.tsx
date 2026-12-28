@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, Database, GitCommitHorizontal, Lightbulb, Pin, Play, Plus, RefreshCw, ShieldAlert, TreePine, X } from 'lucide-react';
+import { AlertTriangle, Check, Copy, Database, Download, Eraser, GitCommitHorizontal, Lightbulb, Pin, Play, Plus, RefreshCw, ShieldAlert, TreePine, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { modKeyLabel } from '../lib/desktopBridge';
+import { downloadTextFile } from '../lib/fileUtils';
 import type { AutocompleteMeta, ConnectionRecord, MutationProposal, QueryResult, SqlHintItem } from '../lib/types';
 import { EnvBadge } from './BadgeHelpers';
 import { IconButton } from './IconButton';
@@ -59,6 +60,62 @@ export const SqlEditorTab: React.FC<Props> = ({
   const [metaLoading, setMetaLoading] = useState(false);
   const [metaError, setMetaError] = useState('');
   const [liveHints, setLiveHints] = useState<SqlHintItem[]>([]);
+  const [editorHeight, setEditorHeight] = useState<number>(() => {
+    const v = Number(localStorage.getItem('sql_tools_editor_h'));
+    return v >= 120 && v <= 520 ? v : 220;
+  });
+  const [renamingTabId, setRenamingTabId] = useState<string | null>(null);
+  const [copiedSql, setCopiedSql] = useState(false);
+  const [copiedCellNotice, setCopiedCellNotice] = useState('');
+
+  const startResizeEditor = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const startY = e.clientY;
+    const startH = editorHeight;
+    document.body.style.cursor = 'row-resize';
+    document.body.style.userSelect = 'none';
+    const onMove = (ev: MouseEvent) => {
+      const next = Math.max(120, Math.min(520, startH + (ev.clientY - startY)));
+      setEditorHeight(next);
+      localStorage.setItem('sql_tools_editor_h', String(next));
+    };
+    const onUp = () => {
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const handleCopySql = () => {
+    if (!activeTab?.sql.trim()) return;
+    navigator.clipboard?.writeText(activeTab.sql).catch(() => {});
+    setCopiedSql(true);
+    setTimeout(() => setCopiedSql(false), 1400);
+  };
+
+  const handleExportResultCsv = () => {
+    if (!displayedResult || displayedResult.columns.length === 0) return;
+    const esc = (val: unknown) => {
+      if (val === null || val === undefined) return '';
+      const s = String(val);
+      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const lines = [
+      displayedResult.columns.map(esc).join(','),
+      ...displayedResult.rows.map((r) => displayedResult.columns.map((c) => esc(r[c])).join(',')),
+    ];
+    downloadTextFile(`${activeTab.title || 'query_result'}.csv`, lines.join('\n'), 'text/csv;charset=utf-8');
+  };
+
+  const handleCopyCell = (val: unknown) => {
+    const txt = val === null || val === undefined ? 'NULL' : String(val);
+    navigator.clipboard?.writeText(txt).catch(() => {});
+    setCopiedCellNotice(`已复制: ${txt.slice(0, 24)}${txt.length > 24 ? '…' : ''}`);
+    setTimeout(() => setCopiedCellNotice(''), 1500);
+  };
 
   // Keep active SQL tab synchronized whenever Sidebar Tree switches connection or database
   useEffect(() => {
@@ -275,7 +332,33 @@ export const SqlEditorTab: React.FC<Props> = ({
                     : 'bg-emerald-400'
                 }`}
               />
-              <span>{t.title}</span>
+              {renamingTabId === t.id ? (
+                <input
+                  autoFocus
+                  defaultValue={t.title}
+                  onClick={(e) => e.stopPropagation()}
+                  onBlur={(e) => {
+                    const next = e.target.value.trim();
+                    if (next) patchTab(t.id, { title: next });
+                    setRenamingTabId(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                    if (e.key === 'Escape') setRenamingTabId(null);
+                  }}
+                  className="bg-slate-800 text-white text-xs px-1 py-0 rounded outline-none w-24"
+                />
+              ) : (
+                <span
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    setRenamingTabId(t.id);
+                  }}
+                  title="双击重命名标签"
+                >
+                  {t.title}
+                </span>
+              )}
               {tConn && <span className="text-[10px] text-slate-500 max-w-[90px] truncate">· {tConn.name}</span>}
               {tabs.length > 1 && (
                 <button
@@ -373,6 +456,22 @@ export const SqlEditorTab: React.FC<Props> = ({
             >
               <Pin className="w-3.5 h-3.5" />
             </IconButton>
+            <IconButton
+              tooltip={copiedSql ? '已复制 SQL' : '复制 SQL'}
+              onClick={handleCopySql}
+              disabled={!activeTab.sql.trim()}
+              className="p-2 rounded border border-slate-700 hover:bg-slate-800 disabled:opacity-40 text-slate-200"
+            >
+              {copiedSql ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+            </IconButton>
+            <IconButton
+              tooltip="清空编辑器"
+              onClick={() => patchTab(activeTab.id, { sql: '', error: '' })}
+              disabled={!activeTab.sql}
+              className="p-2 rounded border border-slate-700 hover:bg-slate-800 disabled:opacity-40 text-slate-300"
+            >
+              <Eraser className="w-3.5 h-3.5" />
+            </IconButton>
           </div>
 
           <div className="flex items-center gap-2 text-[11px] text-slate-400">
@@ -412,8 +511,17 @@ export const SqlEditorTab: React.FC<Props> = ({
           onChange={(v) => patchTab(activeTab.id, { sql: v })}
           onRun={runQuery}
           autocompleteMeta={metaCache[metaKey] || null}
-          height="210px"
+          height={`${editorHeight}px`}
         />
+
+        {/* Drag handle to resize SQL editor height */}
+        <div
+          onMouseDown={startResizeEditor}
+          title="上下拖拽调节 SQL 编辑器高度"
+          className="h-1.5 -my-1.5 cursor-row-resize flex items-center justify-center group"
+        >
+          <div className="w-12 h-1 rounded-full bg-slate-800 group-hover:bg-sky-500/80 transition-colors" />
+        </div>
 
         {/* Real-Time SQL Authoring Hints (Syntax / Schema / Safety / Index / JOIN / SAG2) */}
         {liveHints.length > 0 && (
@@ -491,6 +599,19 @@ export const SqlEditorTab: React.FC<Props> = ({
                 </button>
               ))}
             </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {copiedCellNotice && <span className="text-[10px] text-emerald-400">{copiedCellNotice}</span>}
+              {displayedResult && displayedResult.rows.length > 0 && (
+                <IconButton
+                  tooltip="导出当前结果为 CSV"
+                  tooltipAlign="right"
+                  onClick={handleExportResultCsv}
+                  className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-white"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                </IconButton>
+              )}
+            </div>
           </div>
 
           <div className="flex-1 overflow-auto">
@@ -542,7 +663,12 @@ export const SqlEditorTab: React.FC<Props> = ({
                   {displayedResult.rows.map((r, i) => (
                     <tr key={i} className="border-b border-slate-800/70 hover:bg-slate-800/40">
                       {displayedResult.columns.map((c) => (
-                        <td key={c} className="px-3 py-1.5 border-r border-slate-800/70 whitespace-nowrap text-slate-200">
+                        <td
+                          key={c}
+                          onClick={() => handleCopyCell(r[c])}
+                          title="点击复制单元格值"
+                          className="px-3 py-1.5 border-r border-slate-800/70 whitespace-nowrap text-slate-200 cursor-copy hover:bg-sky-500/10"
+                        >
                           {r[c] === null ? <span className="text-slate-600 italic">NULL</span> : String(r[c])}
                         </td>
                       ))}

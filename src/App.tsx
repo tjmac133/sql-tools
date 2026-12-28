@@ -5,6 +5,7 @@ import {
   GitPullRequest,
   Layers,
   Network,
+  PanelLeft,
   Settings,
   ShieldCheck,
   Table2,
@@ -41,6 +42,15 @@ export function App() {
   const [knowledgeRefreshNonce, setKnowledgeRefreshNonce] = useState(0);
   const [selectedProposalId, setSelectedProposalId] = useState<string | null>(null);
   const [incomingSqlTab, setIncomingSqlTab] = useState<{ sql: string; connectionId: string; title?: string; nonce: number } | null>(null);
+  const [showSidebar, setShowSidebar] = useState(true);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
+    const v = Number(localStorage.getItem('sql_tools_sidebar_w'));
+    return v >= 200 && v <= 480 ? v : 285;
+  });
+  const [copilotWidth, setCopilotWidth] = useState<number>(() => {
+    const v = Number(localStorage.getItem('sql_tools_copilot_w'));
+    return v >= 300 && v <= 620 ? v : 400;
+  });
   const [showCopilot, setShowCopilot] = useState(true);
   const [showNewConn, setShowNewConn] = useState(false);
   const [showLlmModal, setShowLlmModal] = useState(false);
@@ -134,6 +144,64 @@ export function App() {
     refreshHealth();
     loadConnections();
   }, []);
+
+  // Global IDE keyboard shortcuts (Cmd/Ctrl + K / B / J / 1..6)
+  useEffect(() => {
+    const tabOrder: MainTab[] = ['data', 'sql', 'structure', 'permissions', 'sag2', 'reviews'];
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey)) return;
+      const k = e.key.toLowerCase();
+      if (k === 'k') {
+        e.preventDefault();
+        setShowSidebar(true);
+        requestAnimationFrame(() => {
+          const el = document.getElementById('sidebar-filter-input') as HTMLInputElement | null;
+          el?.focus();
+          el?.select();
+        });
+      } else if (k === 'b') {
+        e.preventDefault();
+        setShowSidebar((v) => !v);
+      } else if (k === 'j') {
+        e.preventDefault();
+        setShowCopilot((v) => !v);
+      } else if (/^[1-6]$/.test(k)) {
+        e.preventDefault();
+        setActiveTab(tabOrder[Number(k) - 1]);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const startResize = (side: 'sidebar' | 'copilot', e: React.MouseEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = side === 'sidebar' ? sidebarWidth : copilotWidth;
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+
+    const onMove = (ev: MouseEvent) => {
+      const dx = ev.clientX - startX;
+      if (side === 'sidebar') {
+        const next = Math.max(200, Math.min(480, startW + dx));
+        setSidebarWidth(next);
+        localStorage.setItem('sql_tools_sidebar_w', String(next));
+      } else {
+        const next = Math.max(300, Math.min(620, startW - dx));
+        setCopilotWidth(next);
+        localStorage.setItem('sql_tools_copilot_w', String(next));
+      }
+    };
+    const onUp = () => {
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
 
   useEffect(() => {
     if (activeConnId) {
@@ -245,6 +313,18 @@ export function App() {
       {/* Top Toolbar */}
       <header className={`h-11 shrink-0 bg-slate-900 border-b-2 ${envRibbon} px-4 flex items-center justify-between gap-3`}>
         <div className="flex items-center gap-2.5 min-w-0">
+          <IconButton
+            tooltip={showSidebar ? '收起连接导航 (⌘/Ctrl+B)' : '展开连接导航 (⌘/Ctrl+B)'}
+            tooltipAlign="left"
+            onClick={() => setShowSidebar((v) => !v)}
+            className={`p-1.5 rounded-md border ${
+              showSidebar
+                ? 'border-slate-700 bg-slate-800/70 text-slate-200'
+                : 'border-slate-800 text-slate-400 hover:text-white hover:bg-slate-800'
+            }`}
+          >
+            <PanelLeft className="w-4 h-4" />
+          </IconButton>
           <div className="flex items-center gap-2 font-bold text-sm text-white" title="sql-tools — AI 数据库安全工作台">
             <AppLogo size={26} />
             <div className="flex flex-col leading-none">
@@ -318,49 +398,59 @@ export function App() {
         </div>
       </header>
 
-      {/* Main 3-column desktop workspace */}
+      {/* Main 3-column resizable desktop workspace */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
-        <SidebarTree
-          connections={connections}
-          activeConnId={activeConnId}
-          databasesByConn={databasesByConn}
-          activeDatabase={activeDatabase}
-          objects={objects}
-          activeObjectName={activeObjectName}
-          onSelectConnection={(id) => {
-            setActiveConnId(id);
-            setActiveDatabase('');
-          }}
-          onDeleteConnection={handleDeleteConnection}
-          onSelectDatabase={(connId, dbName) => {
-            setActiveConnId(connId);
-            setActiveDatabase(dbName);
-          }}
-          onSelectObject={(name, objType) => {
-            setActiveObjectName(name);
-            if (objType === 'function' || objType === 'procedure' || objType === 'trigger') {
-              setActiveTab('structure');
-            } else if (activeTab === 'reviews' || activeTab === 'sag2' || activeTab === 'permissions') {
-              setActiveTab('data');
-            }
-          }}
-          onDoubleClickObject={(name, objType) => {
-            setActiveObjectName(name);
-            if (objType === 'function' || objType === 'procedure' || objType === 'trigger') {
-              setActiveTab('structure');
-            } else {
-              setActiveTab('data');
-            }
-          }}
-          onOpenNewConn={() => setShowNewConn(true)}
-          onRefresh={() => {
-            if (activeConnId) {
-              loadDatabasesForConn(activeConnId);
-              loadObjects(activeConnId, activeDatabase);
-            }
-          }}
-          onTreeAction={handleTreeAction}
-        />
+        {showSidebar && (
+          <>
+            <SidebarTree
+              width={sidebarWidth}
+              connections={connections}
+              activeConnId={activeConnId}
+              databasesByConn={databasesByConn}
+              activeDatabase={activeDatabase}
+              objects={objects}
+              activeObjectName={activeObjectName}
+              onSelectConnection={(id) => {
+                setActiveConnId(id);
+                setActiveDatabase('');
+              }}
+              onDeleteConnection={handleDeleteConnection}
+              onSelectDatabase={(connId, dbName) => {
+                setActiveConnId(connId);
+                setActiveDatabase(dbName);
+              }}
+              onSelectObject={(name, objType) => {
+                setActiveObjectName(name);
+                if (objType === 'function' || objType === 'procedure' || objType === 'trigger') {
+                  setActiveTab('structure');
+                } else if (activeTab === 'reviews' || activeTab === 'sag2' || activeTab === 'permissions') {
+                  setActiveTab('data');
+                }
+              }}
+              onDoubleClickObject={(name, objType) => {
+                setActiveObjectName(name);
+                if (objType === 'function' || objType === 'procedure' || objType === 'trigger') {
+                  setActiveTab('structure');
+                } else {
+                  setActiveTab('data');
+                }
+              }}
+              onOpenNewConn={() => setShowNewConn(true)}
+              onRefresh={() => {
+                if (activeConnId) {
+                  loadDatabasesForConn(activeConnId);
+                  loadObjects(activeConnId, activeDatabase);
+                }
+              }}
+              onTreeAction={handleTreeAction}
+            />
+            <div
+              onMouseDown={(e) => startResize('sidebar', e)}
+              title="拖拽调节导航栏宽度"
+              className="w-1 shrink-0 cursor-col-resize bg-slate-800/70 hover:bg-sky-500/80 active:bg-sky-400 transition-colors"
+            />
+          </>
+        )}
 
         <main className="flex-1 min-w-0 overflow-hidden relative">
           {toastMsg && (
@@ -420,14 +510,22 @@ export function App() {
         </main>
 
         {showCopilot && (
-          <AiCopilotDrawer
-            connId={activeConnId}
-            database={activeDatabase}
-            onInspectProposal={openProposalInReview}
-            onProposalCreated={refreshHealth}
-            onKnowledgeUpdated={() => setKnowledgeRefreshNonce((n) => n + 1)}
-            onOpenSqlInNewTab={openSqlInNewTab}
-          />
+          <>
+            <div
+              onMouseDown={(e) => startResize('copilot', e)}
+              title="拖拽调节 AI 助手宽度"
+              className="w-1 shrink-0 cursor-col-resize bg-slate-800/70 hover:bg-sky-500/80 active:bg-sky-400 transition-colors"
+            />
+            <AiCopilotDrawer
+              width={copilotWidth}
+              connId={activeConnId}
+              database={activeDatabase}
+              onInspectProposal={openProposalInReview}
+              onProposalCreated={refreshHealth}
+              onKnowledgeUpdated={() => setKnowledgeRefreshNonce((n) => n + 1)}
+              onOpenSqlInNewTab={openSqlInNewTab}
+            />
+          </>
         )}
       </div>
 

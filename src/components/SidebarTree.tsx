@@ -27,6 +27,7 @@ import { AccessBadge, EnvBadge } from './BadgeHelpers';
 import { ContextMenu, type ContextMenuItem } from './ContextMenu';
 
 interface Props {
+  width?: number;
   connections: ConnectionRecord[];
   activeConnId: string;
   databasesByConn: Record<string, string[]>;
@@ -71,6 +72,7 @@ const CATEGORY_META: Array<{ key: CategoryKey; label: string; icon: React.Compon
 ];
 
 export const SidebarTree: React.FC<Props> = ({
+  width = 285,
   connections,
   activeConnId,
   databasesByConn,
@@ -242,7 +244,10 @@ export const SidebarTree: React.FC<Props> = ({
   };
 
   return (
-    <aside className="w-[290px] shrink-0 bg-slate-900 border-r border-slate-800 flex flex-col select-none">
+    <aside
+      style={{ width }}
+      className="shrink-0 bg-slate-900 border-r border-slate-800 flex flex-col select-none"
+    >
       {/* Header */}
       <div className="px-3 py-2.5 border-b border-slate-800 flex items-center justify-between">
         <span className="text-xs font-semibold text-slate-300 uppercase tracking-wider">连接与对象导航</span>
@@ -265,9 +270,10 @@ export const SidebarTree: React.FC<Props> = ({
         <div className="relative">
           <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2 top-1/2 -translate-y-1/2" />
           <input
+            id="sidebar-filter-input"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
-            placeholder="过滤表 / 视图 / 函数 / 触发器..."
+            placeholder="过滤表 / 视图 / 函数 (⌘/Ctrl+K)..."
             className="w-full bg-slate-950 border border-slate-800 rounded pl-7 pr-2 py-1 text-xs text-slate-200 placeholder-slate-600 focus:border-sky-500 outline-none"
           />
         </div>
