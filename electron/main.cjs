@@ -92,6 +92,9 @@ function stopEngine() {
     }
     engineProc = null;
   }
+  if (process.platform === 'win32') {
+    cleanupStaleEngine();
+  }
 }
 
 function waitForEngine(timeoutMs = 20000) {
