@@ -1,5 +1,5 @@
 const { app, BrowserWindow, dialog } = require('electron');
-const { spawn } = require('child_process');
+const { execSync, spawn } = require('child_process');
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
@@ -41,7 +41,20 @@ function resolveEngineLaunch() {
   return { cmd: isWin ? 'python' : 'python3', args: [script] };
 }
 
+function cleanupStaleEngine() {
+  try {
+    if (process.platform === 'win32') {
+      execSync('taskkill /F /IM sql-tools-engine.exe', { stdio: 'ignore' });
+    } else {
+      execSync('pkill -f sql-tools-engine', { stdio: 'ignore' });
+    }
+  } catch {
+    // no stale engine running
+  }
+}
+
 function startEngine() {
+  cleanupStaleEngine();
   const { cmd, args } = resolveEngineLaunch();
   const dataDir = path.join(app.getPath('userData'), 'data');
   fs.mkdirSync(dataDir, { recursive: true });

@@ -94,15 +94,17 @@ class PostgresConnector(BaseConnector):
                 SELECT
                     n.nspname AS table_schema,
                     c.relname AS table_name,
-                    c.relkind,
-                    COALESCE(obj_description(c.oid, 'pg_class'), '') AS table_comment
+                    c.relkind::text AS relkind,
+                    COALESCE(d.description, '') AS table_comment
                 FROM pg_catalog.pg_class c
                 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                LEFT JOIN pg_catalog.pg_description d
+                  ON d.objoid = c.oid AND d.objsubid = 0
                 WHERE c.relkind IN ('r', 'p', 'v', 'm')
                   AND n.nspname NOT IN ('pg_catalog', 'information_schema')
                   AND n.nspname NOT LIKE 'pg_toast%'
                   AND n.nspname NOT LIKE 'pg_temp%'
-                ORDER BY (CASE WHEN n.nspname = 'public' THEN 0 ELSE 1 END), n.nspname, c.relkind, c.relname
+                ORDER BY (CASE WHEN n.nspname = 'public' THEN 0 ELSE 1 END), n.nspname, c.relkind::text, c.relname
                 """
             )
             for sch, tname, relkind, comment in cur.fetchall():
@@ -178,9 +180,11 @@ class PostgresConnector(BaseConnector):
             try:
                 cur.execute(
                     """
-                    SELECT c.relkind, COALESCE(obj_description(c.oid, 'pg_class'), '')
+                    SELECT c.relkind::text, COALESCE(d.description, '')
                     FROM pg_catalog.pg_class c
                     JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                    LEFT JOIN pg_catalog.pg_description d
+                      ON d.objoid = c.oid AND d.objsubid = 0
                     WHERE n.nspname = %s AND c.relname = %s
                     """,
                     (sch, tbl),
@@ -200,11 +204,12 @@ class PostgresConnector(BaseConnector):
                     pg_catalog.format_type(a.atttypid, a.atttypmod) AS data_type,
                     NOT a.attnotnull AS is_nullable,
                     pg_catalog.pg_get_expr(ad.adbin, ad.adrelid) AS column_default,
-                    COALESCE(pg_catalog.col_description(c.oid, a.attnum), '') AS col_comment
+                    COALESCE(d.description, '') AS col_comment
                 FROM pg_catalog.pg_attribute a
                 JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
                 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
                 LEFT JOIN pg_catalog.pg_attrdef ad ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum
+                LEFT JOIN pg_catalog.pg_description d ON d.objoid = c.oid AND d.objsubid = a.attnum
                 WHERE n.nspname = %s
                   AND c.relname = %s
                   AND a.attnum > 0
@@ -342,13 +347,15 @@ class PostgresConnector(BaseConnector):
                 SELECT
                     n.nspname AS table_schema,
                     c.relname AS table_name,
-                    COALESCE(obj_description(c.oid, 'pg_class'), '') AS table_comment,
+                    COALESCE(td.description, '') AS table_comment,
                     a.attname AS column_name,
                     pg_catalog.format_type(a.atttypid, a.atttypmod) AS data_type,
-                    COALESCE(pg_catalog.col_description(c.oid, a.attnum), '') AS col_comment
+                    COALESCE(cd.description, '') AS col_comment
                 FROM pg_catalog.pg_class c
                 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
                 JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
+                LEFT JOIN pg_catalog.pg_description td ON td.objoid = c.oid AND td.objsubid = 0
+                LEFT JOIN pg_catalog.pg_description cd ON cd.objoid = c.oid AND cd.objsubid = a.attnum
                 WHERE c.relkind IN ('r', 'p', 'v', 'm')
                   AND n.nspname NOT IN ('pg_catalog', 'information_schema')
                   AND n.nspname NOT LIKE 'pg_toast%'

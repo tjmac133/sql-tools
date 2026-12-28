@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, KeyRound, Link2, Plus, Trash2 } from 'lucide-react';
+import { AlertTriangle, KeyRound, Link2, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { api } from '../lib/api';
 import type { ObjectSchema, VirtualRelation } from '../lib/types';
 import { AccessBadge } from './BadgeHelpers';
+import { IconButton } from './IconButton';
 
 interface Props {
   connId: string;
@@ -76,7 +77,17 @@ export const StructureErTab: React.FC<Props> = ({ connId, database, objectName, 
                 <span className="text-xs text-emerald-300/90">— {schema.comment}</span>
               )}
             </div>
-            <span className="text-xs text-slate-400">列数: {schema.columns.length} · 索引: {schema.indexes.length} · 外键: {schema.foreign_keys.length}</span>
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-slate-400">列数: {schema.columns.length} · 索引: {schema.indexes.length} · 外键: {schema.foreign_keys.length}</span>
+              <IconButton
+                tooltip="刷新表结构与注释"
+                tooltipAlign="right"
+                onClick={load}
+                className="p-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+              </IconButton>
+            </div>
           </div>
 
           {(() => {

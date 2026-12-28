@@ -211,9 +211,21 @@ class MySQLConnector(BaseConnector):
                                 }
                         except Exception:
                             continue
+                table_comment = ""
+                try:
+                    cur.execute(
+                        "SELECT TABLE_COMMENT FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s",
+                        (db, object_name),
+                    )
+                    tr = cur.fetchone()
+                    if tr:
+                        table_comment = str(tr.get("TABLE_COMMENT") or "").strip()
+                except Exception:
+                    pass
                 return {
                     "name": object_name,
                     "object_type": "table",
+                    "comment": table_comment,
                     "columns": columns,
                     "indexes": list(idx_map.values()),
                     "foreign_keys": fks,
