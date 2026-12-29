@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { copyTextToClipboard } from '../lib/fileUtils';
 import type { CopilotResponse, MutationProposal } from '../lib/types';
 import { RiskBadge, StatusBadge, renderSimpleMarkdown } from './BadgeHelpers';
 import { IconButton } from './IconButton';
@@ -118,13 +119,29 @@ export const AiCopilotDrawer: React.FC<Props> = ({
   const [badFeedbackIdx, setBadFeedbackIdx] = useState<number | null>(null);
   const [correctionText, setCorrectionText] = useState('');
   const [submittingFbIdx, setSubmittingFbIdx] = useState<number | null>(null);
-  const [copiedScriptKey, setCopiedScriptKey] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const messagesListRef = useRef<HTMLDivElement>(null);
 
-  const copyScript = (key: string, code: string) => {
-    navigator.clipboard?.writeText(code).catch(() => {});
-    setCopiedScriptKey(key);
-    setTimeout(() => setCopiedScriptKey(null), 1400);
+  const handleCopy = async (key: string, text: string) => {
+    const ok = await copyTextToClipboard(text);
+    if (ok) {
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1500);
+    }
+  };
+
+  const formatQueryRowsAsTsv = (columns: string[], rows: Record<string, unknown>[]) => {
+    const header = columns.join('\t');
+    const body = rows.map((r) =>
+      columns
+        .map((c) => {
+          const val = r[c];
+          if (val === null || val === undefined) return 'NULL';
+          return String(val).replace(/[\t\r\n]+/g, ' ');
+        })
+        .join('\t')
+    );
+    return [header, ...body].join('\n');
   };
 
   const activeSession = useMemo(
@@ -440,13 +457,19 @@ export const AiCopilotDrawer: React.FC<Props> = ({
       {/* Messages */}
       <div ref={messagesListRef} className="flex-1 overflow-y-auto p-3 space-y-3">
         {messages.map((m, idx) => (
-          <div key={idx} className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
+          <div key={idx} className={`group flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
             <div
-              className={`max-w-[96%] rounded-lg px-3 py-2 text-xs ${
-                m.role === 'user' ? 'bg-sky-600 text-white' : 'bg-slate-950 border border-slate-800 text-slate-200'
+              className={`max-w-[96%] rounded-lg px-3 py-2 text-xs select-text ${
+                m.role === 'user'
+                  ? 'bg-sky-600 text-white whitespace-pre-wrap break-words'
+                  : 'bg-slate-950 border border-slate-800 text-slate-200'
               }`}
             >
-              {m.role === 'user' ? m.content : renderSimpleMarkdown(m.content)}
+              {m.role === 'user'
+                ? m.content
+                : renderSimpleMarkdown(m.content, {
+                    onOpenSql: (sql) => onOpenSqlInNewTab(sql, connId, 'AI 生成 SQL'),
+                  })}
 
               {/* Knowledge trace pill */}
               {m.response?.sag2_trace && (
@@ -465,23 +488,54 @@ export const AiCopilotDrawer: React.FC<Props> = ({
                 </div>
               ))}
 
-              {/* Inline Read Query Tables + Open in New SQL Tab */}
+              {/* Inline Read Query Tables + Copy & Open in New SQL Tab */}
               {m.response?.query_results?.map((qr, qi) => (
                 <div key={qi} className="mt-2 border border-slate-800 rounded overflow-hidden">
-                  <div className="px-2 py-1 bg-slate-900 text-[10px] text-slate-400 flex items-center justify-between gap-2">
+                  <div className="px-2 py-1 bg-slate-900 text-[10px] text-slate-400 flex flex-wrap items-center justify-between gap-1.5">
                     <span>
                       只读查询 · {qr.row_count} 行
                       {qr.masked_notes && qr.masked_notes.length > 0 ? ` · 已脱敏 ${qr.masked_notes.length} 列` : ''}
                     </span>
-                    <button
-                      onClick={() => onOpenSqlInNewTab(qr.sql, connId, 'AI 生成查询')}
-                      className="flex items-center gap-0.5 text-sky-400 hover:text-sky-300 whitespace-nowrap"
-                    >
-                      <Code2 className="w-3 h-3" /> 新标签打开 SQL
-                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(`qr-sql-${idx}-${qi}`, qr.sql)}
+                        className="flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white whitespace-nowrap transition"
+                        title="复制查询 SQL"
+                      >
+                        {copiedKey === `qr-sql-${idx}-${qi}` ? (
+                          <Check className="w-3 h-3 text-emerald-400" />
+                        ) : (
+                          <Copy className="w-3 h-3" />
+                        )}
+                        {copiedKey === `qr-sql-${idx}-${qi}` ? '已复制' : '复制 SQL'}
+                      </button>
+                      {qr.rows.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => handleCopy(`qr-tbl-${idx}-${qi}`, formatQueryRowsAsTsv(qr.columns, qr.rows))}
+                          className="flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white whitespace-nowrap transition"
+                          title="复制结果表格 (TSV，可直接粘贴到 Excel)"
+                        >
+                          {copiedKey === `qr-tbl-${idx}-${qi}` ? (
+                            <Check className="w-3 h-3 text-emerald-400" />
+                          ) : (
+                            <Copy className="w-3 h-3" />
+                          )}
+                          {copiedKey === `qr-tbl-${idx}-${qi}` ? '已复制' : '复制表格'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onOpenSqlInNewTab(qr.sql, connId, 'AI 生成查询')}
+                        className="flex items-center gap-0.5 text-sky-400 hover:text-sky-300 whitespace-nowrap"
+                      >
+                        <Code2 className="w-3 h-3" /> 新标签打开
+                      </button>
+                    </div>
                   </div>
                   <div className="overflow-x-auto max-h-40">
-                    <table className="w-full text-[10px] font-mono text-left">
+                    <table className="w-full text-[10px] font-mono text-left select-text">
                       <thead className="bg-slate-900/70">
                         <tr>
                           {qr.columns.map((c) => (
@@ -518,7 +572,7 @@ export const AiCopilotDrawer: React.FC<Props> = ({
                           {sc.source === 'llm_with_sag2' ? '大模型+知识库' : '本地知识库'}
                         </span>
                       </div>
-                      <pre className="p-2 text-[11px] font-mono text-emerald-300 overflow-x-auto whitespace-pre-wrap">
+                      <pre className="p-2 text-[11px] font-mono text-emerald-300 overflow-x-auto whitespace-pre-wrap select-text">
                         {sc.script}
                       </pre>
                       <div className="px-2.5 py-1.5 bg-slate-900/60 border-t border-slate-800 flex items-center justify-between gap-2">
@@ -526,17 +580,23 @@ export const AiCopilotDrawer: React.FC<Props> = ({
                         <div className="flex items-center gap-1 shrink-0">
                           <button
                             type="button"
-                            onClick={() => copyScript(`${idx}-${si}`, sc.script)}
-                            className="flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px]"
+                            onClick={() => handleCopy(`script-${idx}-${si}`, sc.script)}
+                            className={`flex items-center gap-1 px-2 py-0.5 rounded text-[10px] transition ${
+                              copiedKey === `script-${idx}-${si}`
+                                ? 'bg-emerald-500/20 text-emerald-300'
+                                : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+                            }`}
                             title="复制 SQL"
                           >
-                            {copiedScriptKey === `${idx}-${si}` ? (
+                            {copiedKey === `script-${idx}-${si}` ? (
                               <Check className="w-3 h-3 text-emerald-400" />
                             ) : (
                               <Copy className="w-3 h-3" />
                             )}
+                            <span>{copiedKey === `script-${idx}-${si}` ? '已复制' : '复制 SQL'}</span>
                           </button>
                           <button
+                            type="button"
                             onClick={() => onOpenSqlInNewTab(sc.script, connId, sc.title.slice(0, 14))}
                             className="flex items-center gap-0.5 px-2 py-0.5 rounded bg-sky-600 hover:bg-sky-500 text-white text-[10px]"
                           >
@@ -560,49 +620,88 @@ export const AiCopilotDrawer: React.FC<Props> = ({
                   <div className="text-[11px] text-amber-100/90">
                     预演影响 <strong>{prop.expected_affected_count ?? '-'}</strong> 行 · 已生成 Before/After Diff 与效果说明
                   </div>
-                  <button
-                    onClick={() => onInspectProposal(prop)}
-                    className="w-full flex items-center justify-center gap-1 py-1.5 rounded bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-medium"
-                  >
-                    前往审核中心查看 Diff 并审批 <ArrowUpRight className="w-3.5 h-3.5" />
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    {prop.statement && (
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(`prop-${prop.id}`, prop.statement)}
+                        className="flex items-center justify-center gap-1 px-2.5 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] shrink-0 transition"
+                        title="复制变更 SQL"
+                      >
+                        {copiedKey === `prop-${prop.id}` ? (
+                          <Check className="w-3.5 h-3.5 text-emerald-400" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                        <span>{copiedKey === `prop-${prop.id}` ? '已复制' : '复制 SQL'}</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onInspectProposal(prop)}
+                      className="flex-1 flex items-center justify-center gap-1 py-1.5 rounded bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-medium"
+                    >
+                      前往审核中心查看 Diff 并审批 <ArrowUpRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
               ))}
 
-              {/* Human Feedback (👍 Good / 👎 Bad) for Continuous Learning */}
-              {m.role === 'assistant' && idx > 0 && (
+              {/* Assistant Message Action Bar: Copy Full Reply + Human Feedback (👍 Good / 👎 Bad) */}
+              {m.role === 'assistant' && (
                 <div className="mt-2 pt-2 border-t border-slate-800/80 space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
                       <button
                         type="button"
-                        disabled={submittingFbIdx === idx}
-                        onClick={() => handleFeedback(idx, 'good')}
+                        onClick={() => handleCopy(`msg-${idx}`, m.content)}
                         className={`flex items-center gap-1 px-2 py-0.5 rounded text-[10px] border transition ${
-                          m.feedback === 'good'
+                          copiedKey === `msg-${idx}`
                             ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300 font-medium'
-                            : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-emerald-300 hover:border-emerald-500/40'
+                            : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-sky-300 hover:border-sky-500/40'
                         }`}
-                        title="标记为好：记入当前库知识库作为正例，后续优先参考"
+                        title="复制整条回复内容"
                       >
-                        <ThumbsUp className="w-3 h-3" /> {m.feedback === 'good' ? '好 · 已学习' : '好'}
+                        {copiedKey === `msg-${idx}` ? (
+                          <Check className="w-3 h-3 text-emerald-400" />
+                        ) : (
+                          <Copy className="w-3 h-3" />
+                        )}
+                        {copiedKey === `msg-${idx}` ? '已复制' : '复制'}
                       </button>
-                      <button
-                        type="button"
-                        disabled={submittingFbIdx === idx}
-                        onClick={() => {
-                          setBadFeedbackIdx(badFeedbackIdx === idx ? null : idx);
-                          setCorrectionText('');
-                        }}
-                        className={`flex items-center gap-1 px-2 py-0.5 rounded text-[10px] border transition ${
-                          m.feedback === 'bad'
-                            ? 'bg-rose-500/20 border-rose-500/50 text-rose-300 font-medium'
-                            : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-rose-300 hover:border-rose-500/40'
-                        }`}
-                        title="标记为差：记录纠偏规则到当前库知识库，避免再犯"
-                      >
-                        <ThumbsDown className="w-3 h-3" /> {m.feedback === 'bad' ? '差 · 已纠偏' : '差'}
-                      </button>
+                      {idx > 0 && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={submittingFbIdx === idx}
+                            onClick={() => handleFeedback(idx, 'good')}
+                            className={`flex items-center gap-1 px-2 py-0.5 rounded text-[10px] border transition ${
+                              m.feedback === 'good'
+                                ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300 font-medium'
+                                : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-emerald-300 hover:border-emerald-500/40'
+                            }`}
+                            title="标记为好：记入当前库知识库作为正例，后续优先参考"
+                          >
+                            <ThumbsUp className="w-3 h-3" /> {m.feedback === 'good' ? '好 · 已学习' : '好'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={submittingFbIdx === idx}
+                            onClick={() => {
+                              setBadFeedbackIdx(badFeedbackIdx === idx ? null : idx);
+                              setCorrectionText('');
+                            }}
+                            className={`flex items-center gap-1 px-2 py-0.5 rounded text-[10px] border transition ${
+                              m.feedback === 'bad'
+                                ? 'bg-rose-500/20 border-rose-500/50 text-rose-300 font-medium'
+                                : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-rose-300 hover:border-rose-500/40'
+                            }`}
+                            title="标记为差：记录纠偏规则到当前库知识库，避免再犯"
+                          >
+                            <ThumbsDown className="w-3 h-3" /> {m.feedback === 'bad' ? '差 · 已纠偏' : '差'}
+                          </button>
+                        </>
+                      )}
                     </div>
                     {m.feedbackNote && (
                       <span className="text-[10px] text-slate-500 truncate" title={m.feedbackNote}>
@@ -611,7 +710,7 @@ export const AiCopilotDrawer: React.FC<Props> = ({
                     )}
                   </div>
 
-                  {badFeedbackIdx === idx && (
+                  {idx > 0 && badFeedbackIdx === idx && (
                     <div className="flex gap-1.5 pt-1">
                       <input
                         value={correctionText}
@@ -633,6 +732,25 @@ export const AiCopilotDrawer: React.FC<Props> = ({
                 </div>
               )}
             </div>
+
+            {/* User message quick copy action */}
+            {m.role === 'user' && (
+              <div className="mt-1 flex items-center justify-end opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                <button
+                  type="button"
+                  onClick={() => handleCopy(`user-${idx}`, m.content)}
+                  className="flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] text-slate-400 hover:text-sky-300 hover:bg-slate-800/80 transition"
+                  title="复制我的提问"
+                >
+                  {copiedKey === `user-${idx}` ? (
+                    <Check className="w-3 h-3 text-emerald-400" />
+                  ) : (
+                    <Copy className="w-3 h-3" />
+                  )}
+                  <span>{copiedKey === `user-${idx}` ? '已复制' : '复制'}</span>
+                </button>
+              </div>
+            )}
           </div>
         ))}
         {loading && (

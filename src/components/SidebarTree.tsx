@@ -1,8 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
   Columns3,
+  Copy,
   Database,
   Eye,
   FolderKey,
@@ -12,6 +13,7 @@ import {
   Link2,
   ListTree,
   Loader2,
+  Pencil,
   Plus,
   RefreshCw,
   Search,
@@ -35,6 +37,8 @@ interface Props {
   objects: ObjectSummary[];
   activeObjectName: string;
   onSelectConnection: (id: string) => void;
+  onRenameConnection: (conn: ConnectionRecord, newName: string) => Promise<void> | void;
+  onDuplicateConnection: (conn: ConnectionRecord) => Promise<void> | void;
   onDeleteConnection: (conn: ConnectionRecord) => void;
   onSelectDatabase: (connId: string, dbName: string) => void;
   onSelectObject: (name: string, objectType: string) => void;
@@ -80,6 +84,8 @@ export const SidebarTree: React.FC<Props> = ({
   objects,
   activeObjectName,
   onSelectConnection,
+  onRenameConnection,
+  onDuplicateConnection,
   onDeleteConnection,
   onSelectDatabase,
   onSelectObject,
@@ -104,6 +110,30 @@ export const SidebarTree: React.FC<Props> = ({
   const [schemaCache, setSchemaCache] = useState<Record<string, ObjectSchema>>({});
   const [loadingSchema, setLoadingSchema] = useState<Record<string, boolean>>({});
   const [menu, setMenu] = useState<{ x: number; y: number; items: ContextMenuItem[] } | null>(null);
+  const [renamingConnId, setRenamingConnId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const renameDoneRef = useRef(false);
+
+  const startRenameConn = (c: ConnectionRecord) => {
+    renameDoneRef.current = false;
+    setRenamingConnId(c.id);
+    setRenameDraft(c.name);
+  };
+
+  const commitRenameConn = async (c: ConnectionRecord) => {
+    if (renameDoneRef.current) return;
+    renameDoneRef.current = true;
+    const trimmed = renameDraft.trim();
+    setRenamingConnId(null);
+    if (!trimmed || trimmed === c.name) return;
+    await onRenameConnection(c, trimmed);
+  };
+
+  const cancelRenameConn = () => {
+    renameDoneRef.current = true;
+    setRenamingConnId(null);
+    setRenameDraft('');
+  };
 
   const tableKey = (connId: string, dbName: string, objName: string) => `${connId}::${dbName}::${objName}`;
 
@@ -194,6 +224,8 @@ export const SidebarTree: React.FC<Props> = ({
       items: [
         { label: open ? '折叠连接' : '展开连接', onClick: () => toggleConn(c) },
         { label: '新建 SQL 查询', onClick: () => onTreeAction({ type: 'new_query', conn: c }) },
+        { label: '重命名连接', onClick: () => startRenameConn(c) },
+        { label: '复制连接', onClick: () => onDuplicateConnection(c) },
         { label: '刷新数据库列表', onClick: () => onRefresh() },
         { divider: true },
         { label: '删除连接 (含本地知识库)', danger: true, onClick: () => onDeleteConnection(c) },
@@ -305,30 +337,81 @@ export const SidebarTree: React.FC<Props> = ({
             <div key={c.id} className="space-y-0.5">
               {/* Level 1: Connection Node */}
               <div
-                onClick={() => toggleConn(c)}
+                onClick={() => {
+                  if (renamingConnId !== c.id) toggleConn(c);
+                }}
                 onContextMenu={(e) => openConnMenu(e, c)}
                 className={`group flex items-center justify-between gap-1 px-2 py-1.5 rounded-md border-l-2 cursor-pointer transition ${borderColor} ${
                   isActiveConn ? 'bg-slate-800 text-white' : 'hover:bg-slate-800/60 text-slate-300'
                 }`}
               >
-                <div className="flex items-center gap-1 min-w-0">
+                <div className="flex items-center gap-1 min-w-0 flex-1">
                   {expanded ? <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" /> : <ChevronRight className="w-3.5 h-3.5 text-slate-500 shrink-0" />}
                   <HardDrive className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                  <span className="text-xs font-medium truncate">{c.name}</span>
+                  {renamingConnId === c.id ? (
+                    <input
+                      autoFocus
+                      value={renameDraft}
+                      onFocus={(e) => e.currentTarget.select()}
+                      onChange={(e) => setRenameDraft(e.target.value)}
+                      onClick={(e) => e.stopPropagation()}
+                      onBlur={() => commitRenameConn(c)}
+                      onKeyDown={(e) => {
+                        e.stopPropagation();
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          commitRenameConn(c);
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault();
+                          cancelRenameConn();
+                        }
+                      }}
+                      className="flex-1 min-w-0 bg-slate-950 border border-sky-500 rounded px-1.5 py-0.5 text-xs text-white outline-none select-text"
+                    />
+                  ) : (
+                    <span className="text-xs font-medium truncate" title={c.name}>
+                      {c.name}
+                    </span>
+                  )}
                 </div>
-                <div className="flex items-center gap-1 shrink-0">
-                  <EnvBadge env={c.env_tag} />
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onDeleteConnection(c);
-                    }}
-                    title="删除连接及其本地知识库"
-                    className="p-0.5 rounded text-slate-500 hover:text-rose-400 hover:bg-rose-500/15 opacity-70 group-hover:opacity-100"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+                {renamingConnId !== c.id && (
+                  <div className="flex items-center gap-1 shrink-0">
+                    <EnvBadge env={c.env_tag} />
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        startRenameConn(c);
+                      }}
+                      title="重命名连接"
+                      className="p-0.5 rounded text-slate-500 hover:text-sky-300 hover:bg-sky-500/15 opacity-0 group-hover:opacity-100 transition-opacity"
+                    >
+                      <Pencil className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDuplicateConnection(c);
+                      }}
+                      title="复制连接"
+                      className="p-0.5 rounded text-slate-500 hover:text-emerald-300 hover:bg-emerald-500/15 opacity-0 group-hover:opacity-100 transition-opacity"
+                    >
+                      <Copy className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDeleteConnection(c);
+                      }}
+                      title="删除连接及其本地知识库"
+                      className="p-0.5 rounded text-slate-500 hover:text-rose-400 hover:bg-rose-500/15 opacity-70 group-hover:opacity-100"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* Level 2: Databases */}

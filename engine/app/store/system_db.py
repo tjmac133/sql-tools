@@ -284,6 +284,75 @@ class SystemDB:
             finally:
                 conn.close()
 
+    def rename_connection(self, conn_id: str, new_name: str) -> Optional[Dict[str, Any]]:
+        now = utc_now_iso()
+        with self._lock:
+            conn = self._connect()
+            try:
+                cur = conn.execute(
+                    "UPDATE connections SET name = ?, updated_at = ? WHERE id = ?",
+                    (new_name, now, conn_id),
+                )
+                if cur.rowcount == 0:
+                    return None
+                conn.commit()
+                row = conn.execute("SELECT * FROM connections WHERE id = ?", (conn_id,)).fetchone()
+                return self._row_to_conn(row, include_password=False)
+            finally:
+                conn.close()
+
+    def duplicate_connection(self, conn_id: str, new_name: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        now = utc_now_iso()
+        with self._lock:
+            conn = self._connect()
+            try:
+                src = conn.execute("SELECT * FROM connections WHERE id = ?", (conn_id,)).fetchone()
+                if not src:
+                    return None
+                existing_names = {
+                    r["name"] for r in conn.execute("SELECT name FROM connections").fetchall()
+                }
+                base_name = (new_name or "").strip()
+                if base_name:
+                    candidate = base_name
+                else:
+                    candidate = f"{src['name']} (副本)"
+                    if candidate in existing_names:
+                        idx = 2
+                        while f"{src['name']} (副本 {idx})" in existing_names:
+                            idx += 1
+                        candidate = f"{src['name']} (副本 {idx})"
+
+                new_id = f"conn_{uuid.uuid4().hex[:10]}"
+                conn.execute(
+                    """
+                    INSERT INTO connections
+                    (id, name, db_type, env_tag, host, port, database_name, username, password, file_path, uri, options_json, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        new_id,
+                        candidate,
+                        src["db_type"],
+                        src["env_tag"],
+                        src["host"],
+                        src["port"],
+                        src["database_name"],
+                        src["username"],
+                        src["password"],
+                        src["file_path"],
+                        src["uri"],
+                        src["options_json"],
+                        now,
+                        now,
+                    ),
+                )
+                conn.commit()
+                row = conn.execute("SELECT * FROM connections WHERE id = ?", (new_id,)).fetchone()
+                return self._row_to_conn(row, include_password=False)
+            finally:
+                conn.close()
+
     def delete_connection(self, conn_id: str) -> bool:
         with self._lock:
             conn = self._connect()

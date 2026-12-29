@@ -126,6 +126,29 @@ export function App() {
     }
   };
 
+  const handleRenameConnection = async (conn: ConnectionRecord, newName: string) => {
+    const trimmed = newName.trim();
+    if (!trimmed || trimmed === conn.name) return;
+    try {
+      const updated = await api.renameConnection(conn.id, trimmed);
+      setConnections((prev) => prev.map((c) => (c.id === conn.id ? updated : c)));
+      notify(`已将连接重命名为「${updated.name}」`);
+    } catch (e) {
+      notify(`重命名失败：${(e as Error).message}`);
+    }
+  };
+
+  const handleDuplicateConnection = async (conn: ConnectionRecord) => {
+    try {
+      const created = await api.duplicateConnection(conn.id);
+      setConnections((prev) => [...prev, created]);
+      refreshHealth();
+      notify(`已复制连接为「${created.name}」`);
+    } catch (e) {
+      notify(`复制连接失败：${(e as Error).message}`);
+    }
+  };
+
   const handleDeleteConnection = async (conn: ConnectionRecord) => {
     const ok = window.confirm(`确定删除连接「${conn.name}」吗？\n该连接对应的本地知识库、权限策略与审批记录也将一并删除。`);
     if (!ok) return;
@@ -476,6 +499,8 @@ export function App() {
                 setActiveConnId(id);
                 setActiveDatabase('');
               }}
+              onRenameConnection={handleRenameConnection}
+              onDuplicateConnection={handleDuplicateConnection}
               onDeleteConnection={handleDeleteConnection}
               onSelectDatabase={(connId, dbName) => {
                 setActiveConnId(connId);

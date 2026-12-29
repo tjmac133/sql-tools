@@ -12,6 +12,8 @@ from app.connectors.factory import get_connector
 from app.knowledge.sag2_engine import SAG2Engine
 from app.models import (
     ConnectionCreate,
+    ConnectionDuplicateRequest,
+    ConnectionRenameRequest,
     ConnectionTestRequest,
     CopilotChatRequest,
     CopilotFeedbackRequest,
@@ -99,6 +101,48 @@ def test_connection(req: ConnectionTestRequest) -> Dict[str, Any]:
         return connector.test_connection()
     except Exception as e:
         return {"ok": False, "server_version": "", "latency_ms": 0, "message": str(e)}
+
+
+@app.patch("/api/connections/{conn_id}")
+def rename_connection(conn_id: str, req: ConnectionRenameRequest) -> Dict[str, Any]:
+    new_name = (req.name or "").strip()
+    if not new_name:
+        raise HTTPException(status_code=400, detail="连接名称不能为空")
+    old_rec = system_db.get_connection(conn_id)
+    if not old_rec:
+        raise HTTPException(status_code=404, detail="连接不存在")
+    updated = system_db.rename_connection(conn_id, new_name)
+    if not updated:
+        raise HTTPException(status_code=404, detail="连接不存在")
+    system_db.append_audit_log(
+        actor="local_admin",
+        action="CONNECTION_RENAMED",
+        outcome="SUCCESS",
+        target=f"{old_rec['name']} -> {new_name}",
+        connection_id=conn_id,
+    )
+    return updated
+
+
+@app.post("/api/connections/{conn_id}/duplicate")
+def duplicate_connection(
+    conn_id: str, req: Optional[ConnectionDuplicateRequest] = None
+) -> Dict[str, Any]:
+    old_rec = system_db.get_connection(conn_id)
+    if not old_rec:
+        raise HTTPException(status_code=404, detail="连接不存在")
+    custom_name = req.name if req else None
+    dup = system_db.duplicate_connection(conn_id, custom_name)
+    if not dup:
+        raise HTTPException(status_code=404, detail="连接不存在")
+    system_db.append_audit_log(
+        actor="local_admin",
+        action="CONNECTION_DUPLICATED",
+        outcome="SUCCESS",
+        target=f"{old_rec['name']} -> {dup['name']}",
+        connection_id=dup["id"],
+    )
+    return dup
 
 
 @app.delete("/api/connections/{conn_id}")

@@ -56,6 +56,16 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  renameConnection: (id: string, name: string) =>
+    request<ConnectionRecord>(`/api/connections/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ name }),
+    }),
+  duplicateConnection: (id: string, name?: string) =>
+    request<ConnectionRecord>(`/api/connections/${id}/duplicate`, {
+      method: 'POST',
+      body: JSON.stringify(name ? { name } : {}),
+    }),
   deleteConnection: (id: string) =>
     request<{ ok: boolean; sag2_cleanup?: { removed_files: string[]; removed_docs: number } }>(`/api/connections/${id}`, {
       method: 'DELETE',

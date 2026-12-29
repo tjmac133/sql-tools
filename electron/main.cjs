@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog } = require('electron');
+const { app, BrowserWindow, Menu, dialog } = require('electron');
 const { execSync, spawn } = require('child_process');
 const fs = require('fs');
 const http = require('http');
@@ -133,6 +133,27 @@ async function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
     },
+  });
+
+  mainWindow.webContents.on('context-menu', (_event, params) => {
+    const hasSelection = Boolean(params.selectionText && params.selectionText.trim());
+    if (!hasSelection && !params.isEditable) return;
+
+    const template = [];
+    if (params.isEditable) {
+      template.push({ label: '剪切', role: 'cut', enabled: params.editFlags.canCut });
+    }
+    if (hasSelection || params.isEditable) {
+      template.push({ label: '复制', role: 'copy', enabled: params.editFlags.canCopy });
+    }
+    if (params.isEditable) {
+      template.push({ label: '粘贴', role: 'paste', enabled: params.editFlags.canPaste });
+      template.push({ type: 'separator' });
+      template.push({ label: '全选', role: 'selectAll', enabled: params.editFlags.canSelectAll });
+    }
+    if (template.length > 0) {
+      Menu.buildFromTemplate(template).popup({ window: mainWindow });
+    }
   });
 
   const devUrl = process.env.SQL_TOOLS_DEV_URL;

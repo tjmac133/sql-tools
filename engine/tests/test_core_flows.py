@@ -339,3 +339,47 @@ def test_llm_multi_provider_profiles_and_data_knowledge_builder(env_ctx):
     assert sys_db.delete_connection(DEMO_CONN_ID) is True
     assert sys_db.get_connection(DEMO_CONN_ID) is None
 
+
+def test_connection_rename_and_duplicate(env_ctx):
+    sys_db: SystemDB = env_ctx["sys_db"]
+
+    src = sys_db.upsert_connection(
+        {
+            "name": "生产主库",
+            "db_type": "mysql",
+            "env_tag": "PROD",
+            "host": "10.0.0.8",
+            "port": 3306,
+            "database_name": "shop",
+            "username": "readonly",
+            "password": "secret-password",
+        }
+    )
+
+    # Rename connection without losing password or connection settings
+    renamed = sys_db.rename_connection(src["id"], "生产只读库")
+    assert renamed is not None
+    assert renamed["name"] == "生产只读库"
+    full_after_rename = sys_db.get_connection(src["id"], include_password=True)
+    assert full_after_rename is not None
+    assert full_after_rename["password"] == "secret-password"
+
+    # Duplicate connection preserves config & password and assigns unique suffix
+    dup1 = sys_db.duplicate_connection(src["id"])
+    assert dup1 is not None
+    assert dup1["id"] != src["id"]
+    assert dup1["name"] == "生产只读库 (副本)"
+    assert dup1["host"] == "10.0.0.8"
+    assert dup1["port"] == 3306
+    assert dup1["database_name"] == "shop"
+    assert dup1["has_password"] is True
+    full_dup1 = sys_db.get_connection(dup1["id"], include_password=True)
+    assert full_dup1 is not None
+    assert full_dup1["password"] == "secret-password"
+
+    # Second duplicate increments suffix cleanly
+    dup2 = sys_db.duplicate_connection(src["id"])
+    assert dup2 is not None
+    assert dup2["name"] == "生产只读库 (副本 2)"
+
+

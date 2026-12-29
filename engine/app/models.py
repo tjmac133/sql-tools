@@ -48,6 +48,14 @@ class ConnectionCreate(BaseModel):
     options: Dict[str, Any] = Field(default_factory=dict)
 
 
+class ConnectionRenameRequest(BaseModel):
+    name: str
+
+
+class ConnectionDuplicateRequest(BaseModel):
+    name: Optional[str] = None
+
+
 class ConnectionTestRequest(BaseModel):
     db_type: DbType
     host: Optional[str] = "127.0.0.1"
