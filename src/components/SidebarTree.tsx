@@ -17,6 +17,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Settings2,
   ShieldAlert,
   ShieldCheck,
   Table2,
@@ -37,6 +38,7 @@ interface Props {
   objects: ObjectSummary[];
   activeObjectName: string;
   onSelectConnection: (id: string) => void;
+  onEditConnection: (conn: ConnectionRecord) => void;
   onRenameConnection: (conn: ConnectionRecord, newName: string) => Promise<void> | void;
   onDuplicateConnection: (conn: ConnectionRecord) => Promise<void> | void;
   onDeleteConnection: (conn: ConnectionRecord) => void;
@@ -84,6 +86,7 @@ export const SidebarTree: React.FC<Props> = ({
   objects,
   activeObjectName,
   onSelectConnection,
+  onEditConnection,
   onRenameConnection,
   onDuplicateConnection,
   onDeleteConnection,
@@ -224,6 +227,8 @@ export const SidebarTree: React.FC<Props> = ({
       items: [
         { label: open ? '折叠连接' : '展开连接', onClick: () => toggleConn(c) },
         { label: '新建 SQL 查询', onClick: () => onTreeAction({ type: 'new_query', conn: c }) },
+        { divider: true },
+        { label: '编辑连接配置...', onClick: () => onEditConnection(c) },
         { label: '重命名连接', onClick: () => startRenameConn(c) },
         { label: '复制连接', onClick: () => onDuplicateConnection(c) },
         { label: '刷新数据库列表', onClick: () => onRefresh() },
@@ -377,6 +382,17 @@ export const SidebarTree: React.FC<Props> = ({
                 {renamingConnId !== c.id && (
                   <div className="flex items-center gap-1 shrink-0">
                     <EnvBadge env={c.env_tag} />
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onEditConnection(c);
+                      }}
+                      title="编辑连接配置"
+                      className="p-0.5 rounded text-slate-500 hover:text-sky-300 hover:bg-sky-500/15 opacity-0 group-hover:opacity-100 transition-opacity"
+                    >
+                      <Settings2 className="w-3 h-3" />
+                    </button>
                     <button
                       type="button"
                       onClick={(e) => {

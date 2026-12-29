@@ -55,6 +55,7 @@ export function App() {
   });
   const [showCopilot, setShowCopilot] = useState(true);
   const [showNewConn, setShowNewConn] = useState(false);
+  const [editingConn, setEditingConn] = useState<ConnectionRecord | null>(null);
   const [showLlmModal, setShowLlmModal] = useState(false);
   const [themeId, setThemeId] = useState<ThemeId>(() => getSavedTheme());
   const [engineOk, setEngineOk] = useState<boolean | null>(null);
@@ -499,6 +500,7 @@ export function App() {
                 setActiveConnId(id);
                 setActiveDatabase('');
               }}
+              onEditConnection={(conn) => setEditingConn(conn)}
               onRenameConnection={handleRenameConnection}
               onDuplicateConnection={handleDuplicateConnection}
               onDeleteConnection={handleDeleteConnection}
@@ -616,13 +618,28 @@ export function App() {
         )}
       </div>
 
-      {showNewConn && (
+      {(showNewConn || editingConn) && (
         <ConnectionModal
-          onClose={() => setShowNewConn(false)}
-          onSaved={(conn) => {
+          key={editingConn?.id || 'new'}
+          initialConn={editingConn}
+          onClose={() => {
             setShowNewConn(false);
+            setEditingConn(null);
+          }}
+          onSaved={(conn) => {
+            const wasEdit = Boolean(editingConn);
+            setShowNewConn(false);
+            setEditingConn(null);
             loadConnections();
-            setActiveConnId(conn.id);
+            if (wasEdit) {
+              notify(`已更新连接「${conn.name}」配置`);
+              if (conn.id === activeConnId) {
+                loadDatabasesForConn(conn.id);
+                loadObjects(conn.id, activeDatabase);
+              }
+            } else {
+              setActiveConnId(conn.id);
+            }
           }}
         />
       )}

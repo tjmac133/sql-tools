@@ -18,21 +18,27 @@ const DB_DEFAULTS: Record<DbType, { port?: number; label: string }> = {
 };
 
 interface Props {
+  initialConn?: ConnectionRecord | null;
   onClose: () => void;
   onSaved: (conn: ConnectionRecord) => void;
 }
 
-export const ConnectionModal: React.FC<Props> = ({ onClose, onSaved }) => {
-  const [name, setName] = useState('');
-  const [dbType, setDbType] = useState<DbType>('mysql');
-  const [envTag, setEnvTag] = useState<EnvTag>('DEV');
-  const [host, setHost] = useState('127.0.0.1');
-  const [port, setPort] = useState('3306');
-  const [databaseName, setDatabaseName] = useState('');
-  const [username, setUsername] = useState('');
+export const ConnectionModal: React.FC<Props> = ({ initialConn, onClose, onSaved }) => {
+  const isEdit = Boolean(initialConn);
+  const [name, setName] = useState(initialConn?.name || '');
+  const [dbType, setDbType] = useState<DbType>(initialConn?.db_type || 'mysql');
+  const [envTag, setEnvTag] = useState<EnvTag>(initialConn?.env_tag || 'DEV');
+  const [host, setHost] = useState(initialConn?.host ?? '127.0.0.1');
+  const [port, setPort] = useState(
+    initialConn?.port != null
+      ? String(initialConn.port)
+      : String(DB_DEFAULTS[initialConn?.db_type || 'mysql'].port ?? '')
+  );
+  const [databaseName, setDatabaseName] = useState(initialConn?.database_name || '');
+  const [username, setUsername] = useState(initialConn?.username || '');
   const [password, setPassword] = useState('');
-  const [filePath, setFilePath] = useState('');
-  const [uri, setUri] = useState('');
+  const [filePath, setFilePath] = useState(initialConn?.file_path || '');
+  const [uri, setUri] = useState(initialConn?.uri || '');
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -44,6 +50,7 @@ export const ConnectionModal: React.FC<Props> = ({ onClose, onSaved }) => {
   };
 
   const payload = () => ({
+    ...(initialConn ? { id: initialConn.id } : {}),
     name: name.trim() || `${DB_DEFAULTS[dbType].label} 连接`,
     db_type: dbType,
     env_tag: envTag,
@@ -54,6 +61,7 @@ export const ConnectionModal: React.FC<Props> = ({ onClose, onSaved }) => {
     password,
     file_path: dbType === 'sqlite' ? filePath : null,
     uri: uri || null,
+    ...(initialConn?.options ? { options: initialConn.options } : {}),
   });
 
   const handleTest = async () => {
@@ -90,7 +98,7 @@ export const ConnectionModal: React.FC<Props> = ({ onClose, onSaved }) => {
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-800">
           <div className="flex items-center gap-2 font-semibold text-white">
             <Database className="w-4 h-4 text-sky-400" />
-            新建数据库连接（默认零信任：AI 权限 NONE）
+            {isEdit ? `编辑数据库连接 · ${initialConn?.name}` : '新建数据库连接（默认零信任：AI 权限 NONE）'}
           </div>
           <button onClick={onClose} className="text-slate-400 hover:text-white">
             <X className="w-4 h-4" />
@@ -193,6 +201,7 @@ export const ConnectionModal: React.FC<Props> = ({ onClose, onSaved }) => {
                     type="password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
+                    placeholder={isEdit && initialConn?.has_password ? '留空则保留原密码' : ''}
                     className="w-full bg-slate-950 border border-slate-700 rounded px-3 py-1.5 text-white font-mono text-xs"
                   />
                 </div>
@@ -243,7 +252,7 @@ export const ConnectionModal: React.FC<Props> = ({ onClose, onSaved }) => {
               disabled={saving}
               className="px-4 py-1.5 rounded bg-sky-600 hover:bg-sky-500 text-xs font-medium text-white"
             >
-              {saving ? '保存中...' : '保存连接'}
+              {saving ? '保存中...' : isEdit ? '保存修改' : '保存连接'}
             </button>
           </div>
         </div>

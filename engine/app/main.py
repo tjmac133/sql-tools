@@ -97,7 +97,12 @@ def save_connection(req: ConnectionCreate) -> Dict[str, Any]:
 @app.post("/api/connections/test")
 def test_connection(req: ConnectionTestRequest) -> Dict[str, Any]:
     try:
-        connector = get_connector(req.model_dump())
+        payload = req.model_dump()
+        if req.id and not payload.get("password"):
+            existing = system_db.get_connection(req.id, include_password=True)
+            if existing:
+                payload["password"] = existing.get("password", "")
+        connector = get_connector(payload)
         return connector.test_connection()
     except Exception as e:
         return {"ok": False, "server_version": "", "latency_ms": 0, "message": str(e)}

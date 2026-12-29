@@ -57,6 +57,7 @@ class ConnectionDuplicateRequest(BaseModel):
 
 
 class ConnectionTestRequest(BaseModel):
+    id: Optional[str] = None
     db_type: DbType
     host: Optional[str] = "127.0.0.1"
     port: Optional[int] = None
