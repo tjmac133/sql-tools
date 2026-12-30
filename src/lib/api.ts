@@ -17,12 +17,15 @@ import type {
   QueryResult,
   SAG2SearchResult,
   SqlHintItem,
+  SyncActionResult,
+  SyncSettings,
   VirtualRelation,
 } from './types';
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const base = await getEngineBaseUrl();
   const res = await fetch(`${base}${path}`, {
+    cache: 'no-store',
     headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
     ...init,
   });
@@ -244,5 +247,27 @@ export const api = {
     request<{ ok: boolean; rating: 'good' | 'bad'; message: string }>('/api/copilot/feedback', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+
+  getSyncSettings: () => request<SyncSettings>('/api/settings/sync'),
+  saveSyncSettings: (payload: Partial<SyncSettings>) =>
+    request<SyncSettings>('/api/settings/sync', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  syncPush: (payload?: { sync_dir?: string; passphrase?: string }) =>
+    request<SyncActionResult>('/api/sync/push', {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
+  syncPull: (payload?: { sync_dir?: string; passphrase?: string }) =>
+    request<SyncActionResult>('/api/sync/pull', {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
+  syncNow: (payload?: { sync_dir?: string; passphrase?: string }) =>
+    request<SyncActionResult>('/api/sync/now', {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
     }),
 };

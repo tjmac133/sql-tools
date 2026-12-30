@@ -180,6 +180,23 @@ class SystemDB:
                         is_active INTEGER NOT NULL DEFAULT 0,
                         updated_at TEXT NOT NULL
                     );
+
+                    CREATE TABLE IF NOT EXISTS sync_settings (
+                        id INTEGER PRIMARY KEY CHECK (id = 1),
+                        enabled INTEGER NOT NULL DEFAULT 0,
+                        sync_dir TEXT NOT NULL DEFAULT '',
+                        include_passwords INTEGER NOT NULL DEFAULT 0,
+                        include_llm_keys INTEGER NOT NULL DEFAULT 0,
+                        include_llm_profiles INTEGER NOT NULL DEFAULT 1,
+                        auto_sync_on_start INTEGER NOT NULL DEFAULT 1,
+                        auto_sync_on_exit INTEGER NOT NULL DEFAULT 1,
+                        encryption_enabled INTEGER NOT NULL DEFAULT 1,
+                        passphrase TEXT NOT NULL DEFAULT '',
+                        last_sync_at TEXT NOT NULL DEFAULT '',
+                        last_sync_status TEXT NOT NULL DEFAULT '',
+                        last_sync_message TEXT NOT NULL DEFAULT '',
+                        updated_at TEXT NOT NULL
+                    );
                     """
                 )
                 conn.commit()
@@ -989,3 +1006,460 @@ class SystemDB:
             finally:
                 conn.close()
         return self.get_llm_settings(include_key=False)
+
+    # ---------- Sync Settings & Snapshot Export / Merge ----------
+
+    def get_sync_settings(self, include_passphrase: bool = False) -> Dict[str, Any]:
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute("SELECT * FROM sync_settings WHERE id = 1").fetchone()
+                if not row:
+                    res: Dict[str, Any] = {
+                        "enabled": False,
+                        "sync_dir": "",
+                        "include_passwords": False,
+                        "include_llm_keys": False,
+                        "include_llm_profiles": True,
+                        "auto_sync_on_start": True,
+                        "auto_sync_on_exit": True,
+                        "encryption_enabled": True,
+                        "has_passphrase": False,
+                        "last_sync_at": "",
+                        "last_sync_status": "",
+                        "last_sync_message": "",
+                        "updated_at": "",
+                    }
+                    if include_passphrase:
+                        res["passphrase"] = ""
+                    return res
+                res = {
+                    "enabled": bool(row["enabled"]),
+                    "sync_dir": row["sync_dir"] or "",
+                    "include_passwords": bool(row["include_passwords"]),
+                    "include_llm_keys": bool(row["include_llm_keys"]),
+                    "include_llm_profiles": bool(row["include_llm_profiles"]),
+                    "auto_sync_on_start": bool(row["auto_sync_on_start"]),
+                    "auto_sync_on_exit": bool(row["auto_sync_on_exit"]),
+                    "encryption_enabled": bool(row["encryption_enabled"]),
+                    "has_passphrase": bool(row["passphrase"]),
+                    "last_sync_at": row["last_sync_at"] or "",
+                    "last_sync_status": row["last_sync_status"] or "",
+                    "last_sync_message": row["last_sync_message"] or "",
+                    "updated_at": row["updated_at"] or "",
+                }
+                if include_passphrase:
+                    res["passphrase"] = row["passphrase"] or ""
+                return res
+            finally:
+                conn.close()
+
+    def save_sync_settings(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        now = utc_now_iso()
+        with self._lock:
+            conn = self._connect()
+            try:
+                existing = conn.execute("SELECT * FROM sync_settings WHERE id = 1").fetchone()
+                passphrase = data.get("passphrase")
+                if passphrase is None:
+                    passphrase = existing["passphrase"] if existing else ""
+                last_sync_at = existing["last_sync_at"] if existing else ""
+                last_sync_status = existing["last_sync_status"] if existing else ""
+                last_sync_message = existing["last_sync_message"] if existing else ""
+                conn.execute(
+                    """
+                    INSERT INTO sync_settings (
+                        id, enabled, sync_dir, include_passwords, include_llm_keys,
+                        include_llm_profiles, auto_sync_on_start, auto_sync_on_exit,
+                        encryption_enabled, passphrase, last_sync_at, last_sync_status,
+                        last_sync_message, updated_at
+                    )
+                    VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        enabled=excluded.enabled,
+                        sync_dir=excluded.sync_dir,
+                        include_passwords=excluded.include_passwords,
+                        include_llm_keys=excluded.include_llm_keys,
+                        include_llm_profiles=excluded.include_llm_profiles,
+                        auto_sync_on_start=excluded.auto_sync_on_start,
+                        auto_sync_on_exit=excluded.auto_sync_on_exit,
+                        encryption_enabled=excluded.encryption_enabled,
+                        passphrase=excluded.passphrase,
+                        updated_at=excluded.updated_at
+                    """,
+                    (
+                        1 if data.get("enabled") else 0,
+                        (data.get("sync_dir") or "").strip(),
+                        1 if data.get("include_passwords") else 0,
+                        1 if data.get("include_llm_keys") else 0,
+                        1 if data.get("include_llm_profiles", True) else 0,
+                        1 if data.get("auto_sync_on_start", True) else 0,
+                        1 if data.get("auto_sync_on_exit", True) else 0,
+                        1 if data.get("encryption_enabled", True) else 0,
+                        passphrase or "",
+                        last_sync_at,
+                        last_sync_status,
+                        last_sync_message,
+                        now,
+                    ),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+        return self.get_sync_settings(include_passphrase=False)
+
+    def record_sync_result(self, status: str, message: str) -> None:
+        now = utc_now_iso()
+        with self._lock:
+            conn = self._connect()
+            try:
+                existing = conn.execute("SELECT id FROM sync_settings WHERE id = 1").fetchone()
+                if existing:
+                    conn.execute(
+                        "UPDATE sync_settings SET last_sync_at = ?, last_sync_status = ?, last_sync_message = ?, updated_at = ? WHERE id = 1",
+                        (now, status, message, now),
+                    )
+                else:
+                    conn.execute(
+                        """
+                        INSERT INTO sync_settings (id, last_sync_at, last_sync_status, last_sync_message, updated_at)
+                        VALUES (1, ?, ?, ?, ?)
+                        """,
+                        (now, status, message, now),
+                    )
+                conn.commit()
+            finally:
+                conn.close()
+
+    def export_sync_payload(
+        self,
+        include_passwords: bool = False,
+        include_llm_profiles: bool = True,
+        include_llm_keys: bool = False,
+    ) -> Dict[str, Any]:
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn_rows = conn.execute("SELECT * FROM connections ORDER BY created_at ASC").fetchall()
+                connections = [self._row_to_conn(r, include_password=include_passwords) for r in conn_rows]
+                if not include_passwords:
+                    for c in connections:
+                        c.pop("password", None)
+
+                tp_rows = conn.execute("SELECT * FROM table_permissions").fetchall()
+                table_permissions = [dict(r) for r in tp_rows]
+
+                cp_rows = conn.execute("SELECT * FROM column_policies").fetchall()
+                column_policies = [dict(r) for r in cp_rows]
+
+                rel_rows = conn.execute("SELECT * FROM virtual_relations").fetchall()
+                virtual_relations = [dict(r) for r in rel_rows]
+
+                doc_rows = conn.execute("SELECT * FROM knowledge_docs ORDER BY created_at ASC").fetchall()
+                knowledge_docs = [
+                    {
+                        "id": r["id"],
+                        "connection_id": r["connection_id"],
+                        "title": r["title"],
+                        "doc_type": r["doc_type"],
+                        "content": r["content"],
+                        "tags": json.loads(r["tags_json"] or "[]"),
+                        "created_at": r["created_at"],
+                        "updated_at": r["updated_at"],
+                    }
+                    for r in doc_rows
+                ]
+
+                llm_profiles: List[Dict[str, Any]] = []
+                if include_llm_profiles:
+                    prof_rows = conn.execute("SELECT * FROM llm_profiles ORDER BY updated_at ASC").fetchall()
+                    for r in prof_rows:
+                        item: Dict[str, Any] = {
+                            "id": r["id"],
+                            "name": r["name"],
+                            "provider_type": r["provider_type"],
+                            "api_format": r["api_format"],
+                            "base_url": r["base_url"],
+                            "model": r["model"],
+                            "decision_model": r["decision_model"] or "",
+                            "temperature": float(r["temperature"]),
+                            "custom_headers": json.loads(r["custom_headers_json"] or "{}"),
+                            "is_active": bool(r["is_active"]),
+                            "updated_at": r["updated_at"],
+                        }
+                        if include_llm_keys:
+                            item["api_key"] = r["api_key"] or ""
+                        llm_profiles.append(item)
+
+                return {
+                    "connections": connections,
+                    "table_permissions": table_permissions,
+                    "column_policies": column_policies,
+                    "virtual_relations": virtual_relations,
+                    "knowledge_docs": knowledge_docs,
+                    "llm_profiles": llm_profiles,
+                }
+            finally:
+                conn.close()
+
+    def merge_sync_payload(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """Merge incoming sync payload into local SQLite using Last-Write-Wins by updated_at."""
+        stats = {
+            "connections_merged": 0,
+            "permissions_merged": 0,
+            "relations_merged": 0,
+            "docs_merged": 0,
+            "llm_profiles_merged": 0,
+            "affected_connection_ids": [],
+        }
+        affected_conns = set()
+        now = utc_now_iso()
+
+        with self._lock:
+            conn = self._connect()
+            try:
+                # 1. Connections
+                for c in payload.get("connections") or []:
+                    cid = c.get("id")
+                    if not cid:
+                        continue
+                    inc_upd = c.get("updated_at") or now
+                    existing = conn.execute("SELECT updated_at, password, created_at FROM connections WHERE id = ?", (cid,)).fetchone()
+                    if existing and (existing["updated_at"] or "") > inc_upd:
+                        continue
+                    pw = c.get("password")
+                    if existing and not pw:
+                        pw = existing["password"]
+                    created_at = existing["created_at"] if existing else (c.get("created_at") or now)
+                    conn.execute(
+                        """
+                        INSERT INTO connections
+                        (id, name, db_type, env_tag, host, port, database_name, username, password, file_path, uri, options_json, created_at, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(id) DO UPDATE SET
+                            name=excluded.name,
+                            db_type=excluded.db_type,
+                            env_tag=excluded.env_tag,
+                            host=excluded.host,
+                            port=excluded.port,
+                            database_name=excluded.database_name,
+                            username=excluded.username,
+                            password=excluded.password,
+                            file_path=excluded.file_path,
+                            uri=excluded.uri,
+                            options_json=excluded.options_json,
+                            updated_at=excluded.updated_at
+                        """,
+                        (
+                            cid,
+                            c.get("name") or cid,
+                            c.get("db_type") or "sqlite",
+                            c.get("env_tag") or "DEV",
+                            c.get("host"),
+                            c.get("port"),
+                            c.get("database_name") or "",
+                            c.get("username") or "",
+                            pw or "",
+                            c.get("file_path"),
+                            c.get("uri"),
+                            json.dumps(c.get("options") or {}, ensure_ascii=False),
+                            created_at,
+                            inc_upd,
+                        ),
+                    )
+                    stats["connections_merged"] += 1
+                    affected_conns.add(cid)
+
+                valid_conn_ids = {r["id"] for r in conn.execute("SELECT id FROM connections").fetchall()}
+
+                # 2. Table permissions
+                for tp in payload.get("table_permissions") or []:
+                    cid = tp.get("connection_id")
+                    obj = tp.get("object_name")
+                    if not cid or not obj or cid not in valid_conn_ids:
+                        continue
+                    inc_upd = tp.get("updated_at") or now
+                    existing = conn.execute(
+                        "SELECT updated_at FROM table_permissions WHERE connection_id = ? AND object_name = ?",
+                        (cid, obj),
+                    ).fetchone()
+                    if existing and (existing["updated_at"] or "") > inc_upd:
+                        continue
+                    conn.execute(
+                        """
+                        INSERT INTO table_permissions (connection_id, object_name, access_level, updated_at)
+                        VALUES (?, ?, ?, ?)
+                        ON CONFLICT(connection_id, object_name) DO UPDATE SET
+                            access_level=excluded.access_level,
+                            updated_at=excluded.updated_at
+                        """,
+                        (cid, obj, tp.get("access_level") or "NONE", inc_upd),
+                    )
+                    stats["permissions_merged"] += 1
+                    affected_conns.add(cid)
+
+                # 3. Column policies
+                for cp in payload.get("column_policies") or []:
+                    cid = cp.get("connection_id")
+                    obj = cp.get("object_name")
+                    col = cp.get("column_name")
+                    if not cid or not obj or not col or cid not in valid_conn_ids:
+                        continue
+                    inc_upd = cp.get("updated_at") or now
+                    existing = conn.execute(
+                        "SELECT updated_at FROM column_policies WHERE connection_id = ? AND object_name = ? AND column_name = ?",
+                        (cid, obj, col),
+                    ).fetchone()
+                    if existing and (existing["updated_at"] or "") > inc_upd:
+                        continue
+                    conn.execute(
+                        """
+                        INSERT INTO column_policies (connection_id, object_name, column_name, policy, mask_type, reason, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(connection_id, object_name, column_name) DO UPDATE SET
+                            policy=excluded.policy,
+                            mask_type=excluded.mask_type,
+                            reason=excluded.reason,
+                            updated_at=excluded.updated_at
+                        """,
+                        (
+                            cid,
+                            obj,
+                            col,
+                            cp.get("policy") or "PLAIN",
+                            cp.get("mask_type") or "PARTIAL",
+                            cp.get("reason") or "",
+                            inc_upd,
+                        ),
+                    )
+                    stats["permissions_merged"] += 1
+                    affected_conns.add(cid)
+
+                # 4. Virtual relations
+                for rel in payload.get("virtual_relations") or []:
+                    rid = rel.get("id")
+                    cid = rel.get("connection_id")
+                    if not rid or not cid or cid not in valid_conn_ids:
+                        continue
+                    conn.execute(
+                        """
+                        INSERT INTO virtual_relations
+                        (id, connection_id, source_table, source_column, target_table, target_column, relation_type, description, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(id) DO UPDATE SET
+                            source_table=excluded.source_table,
+                            source_column=excluded.source_column,
+                            target_table=excluded.target_table,
+                            target_column=excluded.target_column,
+                            relation_type=excluded.relation_type,
+                            description=excluded.description
+                        """,
+                        (
+                            rid,
+                            cid,
+                            rel.get("source_table") or "",
+                            rel.get("source_column") or "",
+                            rel.get("target_table") or "",
+                            rel.get("target_column") or "",
+                            rel.get("relation_type") or "N:1",
+                            rel.get("description") or "",
+                            rel.get("created_at") or now,
+                        ),
+                    )
+                    stats["relations_merged"] += 1
+                    affected_conns.add(cid)
+
+                # 5. Knowledge docs
+                for doc in payload.get("knowledge_docs") or []:
+                    did = doc.get("id")
+                    if not did:
+                        continue
+                    inc_upd = doc.get("updated_at") or now
+                    existing = conn.execute("SELECT updated_at, created_at FROM knowledge_docs WHERE id = ?", (did,)).fetchone()
+                    if existing and (existing["updated_at"] or "") > inc_upd:
+                        continue
+                    created_at = existing["created_at"] if existing else (doc.get("created_at") or now)
+                    conn.execute(
+                        """
+                        INSERT INTO knowledge_docs (id, connection_id, title, doc_type, content, tags_json, created_at, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(id) DO UPDATE SET
+                            connection_id=excluded.connection_id,
+                            title=excluded.title,
+                            doc_type=excluded.doc_type,
+                            content=excluded.content,
+                            tags_json=excluded.tags_json,
+                            updated_at=excluded.updated_at
+                        """,
+                        (
+                            did,
+                            doc.get("connection_id"),
+                            doc.get("title") or "未命名文档",
+                            doc.get("doc_type") or "business_rule",
+                            doc.get("content") or "",
+                            json.dumps(doc.get("tags") or [], ensure_ascii=False),
+                            created_at,
+                            inc_upd,
+                        ),
+                    )
+                    stats["docs_merged"] += 1
+                    if doc.get("connection_id"):
+                        affected_conns.add(doc["connection_id"])
+
+                # 6. LLM profiles
+                has_active_local = conn.execute("SELECT id FROM llm_profiles WHERE is_active = 1 LIMIT 1").fetchone() is not None
+                for prof in payload.get("llm_profiles") or []:
+                    pid = prof.get("id")
+                    if not pid:
+                        continue
+                    inc_upd = prof.get("updated_at") or now
+                    existing = conn.execute("SELECT updated_at, api_key, is_active FROM llm_profiles WHERE id = ?", (pid,)).fetchone()
+                    if existing and (existing["updated_at"] or "") > inc_upd:
+                        continue
+                    api_key = prof.get("api_key")
+                    if existing and not api_key:
+                        api_key = existing["api_key"]
+                    is_active = existing["is_active"] if existing else (1 if (prof.get("is_active") and not has_active_local) else 0)
+                    if is_active:
+                        has_active_local = True
+                    conn.execute(
+                        """
+                        INSERT INTO llm_profiles
+                        (id, name, provider_type, api_format, base_url, model, decision_model, api_key, temperature, custom_headers_json, is_active, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(id) DO UPDATE SET
+                            name=excluded.name,
+                            provider_type=excluded.provider_type,
+                            api_format=excluded.api_format,
+                            base_url=excluded.base_url,
+                            model=excluded.model,
+                            decision_model=excluded.decision_model,
+                            api_key=excluded.api_key,
+                            temperature=excluded.temperature,
+                            custom_headers_json=excluded.custom_headers_json,
+                            is_active=excluded.is_active,
+                            updated_at=excluded.updated_at
+                        """,
+                        (
+                            pid,
+                            prof.get("name") or pid,
+                            prof.get("provider_type") or "custom",
+                            prof.get("api_format") or "openai",
+                            prof.get("base_url") or "",
+                            prof.get("model") or "",
+                            prof.get("decision_model") or "",
+                            api_key or "",
+                            float(prof.get("temperature", 0.1)),
+                            json.dumps(prof.get("custom_headers") or {}, ensure_ascii=False),
+                            is_active,
+                            inc_upd,
+                        ),
+                    )
+                    stats["llm_profiles_merged"] += 1
+
+                conn.commit()
+            finally:
+                conn.close()
+
+        stats["affected_connection_ids"] = sorted(affected_conns)
+        return stats

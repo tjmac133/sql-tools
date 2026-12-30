@@ -324,3 +324,30 @@ export interface CopilotResponse {
     error: string;
   }>;
 }
+
+export interface SyncSettings {
+  enabled: boolean;
+  sync_dir: string;
+  include_passwords: boolean;
+  include_llm_keys: boolean;
+  include_llm_profiles: boolean;
+  auto_sync_on_start: boolean;
+  auto_sync_on_exit: boolean;
+  encryption_enabled: boolean;
+  has_passphrase: boolean;
+  passphrase?: string;
+  last_sync_at: string;
+  last_sync_status: string;
+  last_sync_message: string;
+  updated_at?: string;
+}
+
+export interface SyncActionResult {
+  ok: boolean;
+  action: 'push' | 'pull' | 'sync';
+  found?: boolean;
+  file_path?: string;
+  message: string;
+  counts?: Record<string, number>;
+  stats?: Record<string, unknown>;
+}

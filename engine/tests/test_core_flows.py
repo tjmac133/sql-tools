@@ -383,3 +383,95 @@ def test_connection_rename_and_duplicate(env_ctx):
     assert dup2["name"] == "生产只读库 (副本 2)"
 
 
+def test_encrypted_folder_sync_push_and_pull(env_ctx, tmp_path):
+    from app.store.sync_manager import SyncManager
+
+    src_db: SystemDB = env_ctx["sys_db"]
+    src_sag2: SAG2Engine = env_ctx["sag2"]
+    sync_dir = tmp_path / "baidu_sync_folder"
+
+    # Seed an extra connection with password + a knowledge doc on Device A
+    c = src_db.upsert_connection(
+        {
+            "name": "报表明细库",
+            "db_type": "mysql",
+            "env_tag": "PROD",
+            "host": "10.0.1.9",
+            "port": 3306,
+            "database_name": "bi_dw",
+            "username": "bi_ro",
+            "password": "top-secret-password",
+        }
+    )
+    src_db.upsert_knowledge_doc(
+        {
+            "connection_id": c["id"],
+            "title": "GMV 口径规范",
+            "doc_type": "business_rule",
+            "content": "GMV 必须剔除测试订单与退款单。",
+            "tags": ["gmv", "bi"],
+        }
+    )
+
+    # Configure encrypted sync (without passwords) on Device A and push
+    src_db.save_sync_settings(
+        {
+            "enabled": True,
+            "sync_dir": str(sync_dir),
+            "include_passwords": False,
+            "include_llm_profiles": True,
+            "include_llm_keys": False,
+            "encryption_enabled": True,
+            "passphrase": "my-sync-passphrase",
+        }
+    )
+    mgr_a = SyncManager(src_db, src_sag2)
+    push_res = mgr_a.push()
+    assert push_res["ok"] is True
+    assert push_res["encrypted"] is True
+    assert (sync_dir / "sql-tools-sync.json").exists()
+    raw_text = (sync_dir / "sql-tools-sync.json").read_text(encoding="utf-8")
+    assert "top-secret-password" not in raw_text
+    assert "GMV 必须剔除" not in raw_text  # ciphertext only!
+
+    # Device B (fresh SystemDB + SAG2Engine) pulls from the same sync folder
+    dst_db = SystemDB(tmp_path / "device_b_system.db")
+    dst_sag2 = SAG2Engine(dst_db, index_dir=tmp_path / "device_b_sag2")
+    dst_db.save_sync_settings(
+        {
+            "enabled": True,
+            "sync_dir": str(sync_dir),
+            "encryption_enabled": True,
+            "passphrase": "wrong-passphrase",
+        }
+    )
+    mgr_b = SyncManager(dst_db, dst_sag2)
+
+    # Wrong passphrase must fail cleanly
+    with pytest.raises(ValueError, match="解密失败"):
+        mgr_b.pull()
+
+    # Correct passphrase merges connections & docs and rebuilds offline SAG2 index
+    dst_db.save_sync_settings(
+        {
+            "enabled": True,
+            "sync_dir": str(sync_dir),
+            "encryption_enabled": True,
+            "passphrase": "my-sync-passphrase",
+        }
+    )
+    pull_res = mgr_b.pull()
+    assert pull_res["ok"] is True
+    assert pull_res["found"] is True
+    synced_conn = dst_db.get_connection(c["id"], include_password=True)
+    assert synced_conn is not None
+    assert synced_conn["name"] == "报表明细库"
+    assert synced_conn["password"] == ""  # include_passwords was False
+    docs_b = dst_db.list_knowledge_docs(c["id"])
+    assert any(d["title"] == "GMV 口径规范" for d in docs_b)
+    # Offline SAG2 index must already be searchable
+    search_b = dst_sag2.search_multihop("GMV 口径", c["id"], max_hops=1, top_k=5)
+    assert len(search_b["evidence_chunks"]) >= 1
+
+
+

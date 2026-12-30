@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Bot,
+  Cloud,
   Code2,
   GitPullRequest,
   Layers,
@@ -28,6 +29,7 @@ import { Sag2KnowledgeTab } from './components/Sag2KnowledgeTab';
 import { SidebarTree } from './components/SidebarTree';
 import { SqlEditorTab } from './components/SqlEditorTab';
 import { StructureErTab } from './components/StructureErTab';
+import { SyncSettingsModal } from './components/SyncSettingsModal';
 import { ThemePicker } from './components/ThemePicker';
 
 type MainTab = 'data' | 'sql' | 'structure' | 'permissions' | 'sag2' | 'reviews';
@@ -57,6 +59,7 @@ export function App() {
   const [showNewConn, setShowNewConn] = useState(false);
   const [editingConn, setEditingConn] = useState<ConnectionRecord | null>(null);
   const [showLlmModal, setShowLlmModal] = useState(false);
+  const [showSyncModal, setShowSyncModal] = useState(false);
   const [themeId, setThemeId] = useState<ThemeId>(() => getSavedTheme());
   const [engineOk, setEngineOk] = useState<boolean | null>(null);
   const [toastMsg, setToastMsg] = useState('');
@@ -183,7 +186,23 @@ export function App() {
         setEngineOk(h.ok);
         setPendingCount(h.pending_reviews);
         if (h.ok) {
-          loadConnections();
+          await loadConnections();
+          // Best-effort auto pull from configured sync directory on startup
+          api
+            .getSyncSettings()
+            .then(async (cfg) => {
+              if (!cancelled && cfg.enabled && cfg.auto_sync_on_start && cfg.sync_dir) {
+                const res = await api.syncPull();
+                if (!cancelled && res.found) {
+                  await loadConnections();
+                  setKnowledgeRefreshNonce((n) => n + 1);
+                  notify(`启动同步完成：${res.message}`);
+                }
+              }
+            })
+            .catch(() => {
+              // ignore silent startup sync errors; user can inspect inside SyncSettingsModal
+            });
           return;
         }
       } catch {
@@ -462,6 +481,14 @@ export function App() {
             }}
           />
           <IconButton
+            tooltip="网盘目录同步（连接配置 + 知识库）"
+            tooltipAlign="right"
+            onClick={() => setShowSyncModal(true)}
+            className="p-2 rounded-md border border-slate-700 hover:bg-slate-800 text-slate-300 hover:text-white"
+          >
+            <Cloud className="w-4 h-4" />
+          </IconButton>
+          <IconButton
             tooltip="模型供应商配置"
             tooltipAlign="right"
             onClick={() => setShowLlmModal(true)}
@@ -648,6 +675,18 @@ export function App() {
         <LlmSettingsModal
           onClose={() => setShowLlmModal(false)}
           onSaved={() => refreshHealth()}
+        />
+      )}
+
+      {showSyncModal && (
+        <SyncSettingsModal
+          onClose={() => setShowSyncModal(false)}
+          onNotify={notify}
+          onSynced={() => {
+            loadConnections();
+            refreshHealth();
+            setKnowledgeRefreshNonce((n) => n + 1);
+          }}
         />
       )}
     </div>

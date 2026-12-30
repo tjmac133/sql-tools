@@ -8,6 +8,7 @@ declare global {
     desktopAPI?: {
       platform: string;
       engineUrl: string;
+      pickDirectory?: (defaultPath?: string) => Promise<string | null>;
     };
   }
 }
@@ -34,6 +35,13 @@ export function modKeyLabel(): string {
 
 export function devLaunchCommand(): string {
   return isMacOS() ? './scripts/dev.sh' : 'scripts\\dev.bat';
+}
+
+export async function pickSyncDirectory(defaultPath?: string): Promise<string | null> {
+  if (isElectronRuntime() && typeof window.desktopAPI?.pickDirectory === 'function') {
+    return window.desktopAPI.pickDirectory(defaultPath);
+  }
+  return null;
 }
 
 export async function getEngineBaseUrl(): Promise<string> {

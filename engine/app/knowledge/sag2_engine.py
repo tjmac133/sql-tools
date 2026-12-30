@@ -457,6 +457,68 @@ class SAG2Engine:
             "latency_ms": latency_ms,
         }
 
+    def reindex_offline_knowledge(self, connection_id: str, database: Optional[str] = None) -> Dict[str, Any]:
+        """Re-index locally stored virtual relations & knowledge docs without connecting to the remote DB."""
+        conn_rec = self.system_db.get_connection(connection_id, include_password=False)
+        if not conn_rec:
+            return {"connection_id": connection_id, "indexed_docs": 0, "indexed_edges": 0}
+        rels = self.system_db.list_virtual_relations(connection_id)
+        docs = self.system_db.list_knowledge_docs(connection_id)
+        if not rels and not docs:
+            return {"connection_id": connection_id, "indexed_docs": 0, "indexed_edges": 0}
+
+        indexed_docs = 0
+        indexed_edges = 0
+        with self._lock:
+            idx_conn = self._connect(connection_id, database)
+            try:
+                for rel in rels:
+                    src = rel["source_table"].lower()
+                    dst = rel["target_table"].lower()
+                    rel_text = (
+                        f"虚拟业务关联: {rel['source_table']}.{rel['source_column']} "
+                        f"({rel['relation_type']}) -> {rel['target_table']}.{rel['target_column']}。"
+                        f"说明: {rel.get('description', '')}"
+                    )
+                    self._insert_chunk(
+                        idx_conn,
+                        chunk_id=f"rel:{rel['id']}",
+                        connection_id=connection_id,
+                        source_type="virtual_relation",
+                        source_ref=rel["id"],
+                        title=f"关联关系 {rel['source_table']} -> {rel['target_table']}",
+                        content=rel_text,
+                        entities=[src, dst, f"{src}.{rel['source_column'].lower()}", f"{dst}.{rel['target_column'].lower()}"],
+                    )
+                    idx_conn.execute(
+                        "INSERT OR IGNORE INTO sag2_edges VALUES (?, ?, ?, ?)",
+                        (connection_id, src, dst, f"VIRTUAL:{rel['source_column']}->{rel['target_column']}"),
+                    )
+                    idx_conn.execute(
+                        "INSERT OR IGNORE INTO sag2_edges VALUES (?, ?, ?, ?)",
+                        (connection_id, dst, src, f"VIRTUAL_REF:{src}.{rel['source_column']}"),
+                    )
+                    indexed_edges += 1
+
+                for doc in docs:
+                    ents = [str(tag).lower() for tag in doc.get("tags", [])]
+                    self._insert_chunk(
+                        idx_conn,
+                        chunk_id=f"doc:{doc['id']}",
+                        connection_id=connection_id,
+                        source_type=doc.get("doc_type", "business_rule"),
+                        source_ref=doc["id"],
+                        title=doc["title"],
+                        content=doc["content"],
+                        entities=sorted(set(ents)),
+                    )
+                    indexed_docs += 1
+
+                idx_conn.commit()
+            finally:
+                idx_conn.close()
+        return {"connection_id": connection_id, "indexed_docs": indexed_docs, "indexed_edges": indexed_edges}
+
     def get_index_stats(self, connection_id: str, database: Optional[str] = None) -> Dict[str, Any]:
         with self._lock:
             conn = self._connect(connection_id, database)

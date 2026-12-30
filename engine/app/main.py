@@ -28,18 +28,22 @@ from app.models import (
     ProposalRejectRequest,
     ProposalRollbackRequest,
     QueryRequest,
+    SyncRunRequest,
+    SyncSettingsUpdate,
     VirtualRelationCreate,
 )
 from app.review.dry_run_engine import DryRunEngine
 from app.security.masker import apply_policies_to_rows, auto_detect_sensitive_columns
 from app.security.nosql_guard import NoSQLGuard
 from app.security.sql_guard import SecurityViolationError, SQLGuard
+from app.store.sync_manager import SyncManager
 from app.store.system_db import SystemDB
 
 system_db = SystemDB()
 sag2_engine = SAG2Engine(system_db)
 dry_run_engine = DryRunEngine(system_db, sag2_engine)
 copilot_agent = CopilotAgent(system_db, sag2_engine, dry_run_engine)
+sync_manager = SyncManager(system_db, sag2_engine)
 
 app = FastAPI(title="sql-tools Core Engine", version="0.1.0")
 app.add_middleware(
@@ -1204,3 +1208,65 @@ def copilot_feedback(req: CopilotFeedbackRequest) -> Dict[str, Any]:
         correction_note=req.correction_note,
         database=req.database,
     )
+
+
+# ---------- Cloud-Drive Folder Sync (Encrypted Snapshots) ----------
+
+
+@app.get("/api/settings/sync")
+def get_sync_settings() -> Dict[str, Any]:
+    return system_db.get_sync_settings(include_passphrase=False)
+
+
+@app.put("/api/settings/sync")
+def save_sync_settings(req: SyncSettingsUpdate) -> Dict[str, Any]:
+    return system_db.save_sync_settings(req.model_dump())
+
+
+@app.post("/api/sync/push")
+def sync_push(req: Optional[SyncRunRequest] = None) -> Dict[str, Any]:
+    try:
+        return sync_manager.push(
+            sync_dir_override=req.sync_dir if req else None,
+            passphrase_override=req.passphrase if req else None,
+        )
+    except Exception as e:
+        system_db.record_sync_result("error", str(e))
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/sync/pull")
+def sync_pull(req: Optional[SyncRunRequest] = None) -> Dict[str, Any]:
+    try:
+        return sync_manager.pull(
+            sync_dir_override=req.sync_dir if req else None,
+            passphrase_override=req.passphrase if req else None,
+        )
+    except Exception as e:
+        system_db.record_sync_result("error", str(e))
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/sync/now")
+def sync_now(req: Optional[SyncRunRequest] = None) -> Dict[str, Any]:
+    try:
+        return sync_manager.sync_now(
+            sync_dir_override=req.sync_dir if req else None,
+            passphrase_override=req.passphrase if req else None,
+        )
+    except Exception as e:
+        system_db.record_sync_result("error", str(e))
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/sync/auto-exit")
+def sync_auto_exit() -> Dict[str, Any]:
+    """Best-effort push triggered by desktop host right before app quit."""
+    cfg = system_db.get_sync_settings(include_passphrase=True)
+    if not cfg.get("enabled") or not cfg.get("auto_sync_on_exit") or not cfg.get("sync_dir"):
+        return {"ok": True, "skipped": True}
+    try:
+        return sync_manager.push()
+    except Exception as e:
+        system_db.record_sync_result("error", str(e))
+        return {"ok": False, "error": str(e)}

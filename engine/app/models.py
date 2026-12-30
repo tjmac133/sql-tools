@@ -295,3 +295,20 @@ class CopilotFeedbackRequest(BaseModel):
     assistant_reply: str = ""
     sql: Optional[str] = None
     correction_note: Optional[str] = None
+
+
+class SyncSettingsUpdate(BaseModel):
+    enabled: bool = False
+    sync_dir: str = ""
+    include_passwords: bool = False
+    include_llm_keys: bool = False
+    include_llm_profiles: bool = True
+    auto_sync_on_start: bool = True
+    auto_sync_on_exit: bool = True
+    encryption_enabled: bool = True
+    passphrase: Optional[str] = None
+
+
+class SyncRunRequest(BaseModel):
+    sync_dir: Optional[str] = None
+    passphrase: Optional[str] = None

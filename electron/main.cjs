@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, dialog } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain } = require('electron');
 const { execSync, spawn } = require('child_process');
 const fs = require('fs');
 const http = require('http');
@@ -10,6 +10,7 @@ const ENGINE_URL = `http://${ENGINE_HOST}:${ENGINE_PORT}`;
 
 let mainWindow = null;
 let engineProc = null;
+let isQuitting = false;
 
 function resolveEngineLaunch() {
   const isWin = process.platform === 'win32';
@@ -188,7 +189,45 @@ app.whenReady().then(async () => {
   });
 });
 
-app.on('before-quit', () => {
+ipcMain.handle('dialog:pickDirectory', async (_event, defaultPath) => {
+  const res = await dialog.showOpenDialog(mainWindow || undefined, {
+    title: '选择同步目录（例如百度网盘同步空间文件夹）',
+    defaultPath: defaultPath || undefined,
+    properties: ['openDirectory', 'createDirectory'],
+  });
+  if (res.canceled || !res.filePaths || res.filePaths.length === 0) return null;
+  return res.filePaths[0];
+});
+
+function triggerAutoExitSync(timeoutMs = 1800) {
+  return new Promise((resolve) => {
+    const req = http.request(
+      `${ENGINE_URL}/api/sync/auto-exit`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' } },
+      (res) => {
+        res.resume();
+        res.on('end', resolve);
+      }
+    );
+    req.on('error', resolve);
+    req.setTimeout(timeoutMs, () => {
+      req.destroy();
+      resolve();
+    });
+    req.end();
+  });
+}
+
+app.on('before-quit', (e) => {
+  if (!isQuitting && engineProc && !engineProc.killed) {
+    e.preventDefault();
+    isQuitting = true;
+    triggerAutoExitSync(1800).finally(() => {
+      stopEngine();
+      app.quit();
+    });
+    return;
+  }
   stopEngine();
 });
 
