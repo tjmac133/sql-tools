@@ -8,7 +8,7 @@ import json
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-from app.connectors.base import BaseConnector, RowDriftError
+from app.connectors.base import BaseConnector, RowDriftError, split_sql_statements
 
 _PG_SYSTEM_SCHEMAS_SQL = (
     "NOT IN ('pg_catalog', 'information_schema') "
@@ -514,7 +514,7 @@ class PostgresConnector(BaseConnector):
         try:
             cur = conn.cursor()
             total = 0
-            for stmt in [s.strip() for s in statement.split(";") if s.strip()]:
+            for stmt in split_sql_statements(statement):
                 cur.execute(stmt)
                 if cur.rowcount and cur.rowcount > 0:
                     total += cur.rowcount

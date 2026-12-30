@@ -1,7 +1,147 @@
 """Abstract base interface for sql-tools database connectors."""
 
 from abc import ABC, abstractmethod
+import re
 from typing import Any, Dict, List, Optional
+
+
+_DOLLAR_TAG_RE = re.compile(r"^\$([A-Za-z_][A-Za-z0-9_]*)?\$")
+
+
+def split_sql_statements(sql: str) -> List[str]:
+    """Split a SQL script on top-level semicolons while preserving strings, comments, and $$ blocks."""
+    if not sql:
+        return []
+    stmts: List[str] = []
+    buf: List[str] = []
+    i = 0
+    n = len(sql)
+    in_single = False
+    in_double = False
+    in_backtick = False
+    in_line_comment = False
+    in_block_comment = False
+    dollar_tag: Optional[str] = None
+
+    while i < n:
+        ch = sql[i]
+        nxt = sql[i + 1] if i + 1 < n else ""
+
+        if in_line_comment:
+            buf.append(ch)
+            if ch == "\n":
+                in_line_comment = False
+            i += 1
+            continue
+
+        if in_block_comment:
+            buf.append(ch)
+            if ch == "*" and nxt == "/":
+                buf.append(nxt)
+                in_block_comment = False
+                i += 2
+            else:
+                i += 1
+            continue
+
+        if dollar_tag is not None:
+            if sql.startswith(dollar_tag, i):
+                buf.append(dollar_tag)
+                i += len(dollar_tag)
+                dollar_tag = None
+            else:
+                buf.append(ch)
+                i += 1
+            continue
+
+        if in_single:
+            buf.append(ch)
+            if ch == "\\" and nxt:
+                buf.append(nxt)
+                i += 2
+            elif ch == "'" and nxt == "'":
+                buf.append(nxt)
+                i += 2
+            elif ch == "'":
+                in_single = False
+                i += 1
+            else:
+                i += 1
+            continue
+
+        if in_double:
+            buf.append(ch)
+            if ch == '"' and nxt == '"':
+                buf.append(nxt)
+                i += 2
+            elif ch == '"':
+                in_double = False
+                i += 1
+            else:
+                i += 1
+            continue
+
+        if in_backtick:
+            buf.append(ch)
+            if ch == "`" and nxt == "`":
+                buf.append(nxt)
+                i += 2
+            elif ch == "`":
+                in_backtick = False
+                i += 1
+            else:
+                i += 1
+            continue
+
+        if ch == "-" and nxt == "-":
+            buf.append("--")
+            in_line_comment = True
+            i += 2
+            continue
+        if ch == "/" and nxt == "*":
+            buf.append("/*")
+            in_block_comment = True
+            i += 2
+            continue
+        if ch == "'":
+            buf.append(ch)
+            in_single = True
+            i += 1
+            continue
+        if ch == '"':
+            buf.append(ch)
+            in_double = True
+            i += 1
+            continue
+        if ch == "`":
+            buf.append(ch)
+            in_backtick = True
+            i += 1
+            continue
+        if ch == "$":
+            m = _DOLLAR_TAG_RE.match(sql[i:])
+            if m:
+                tag = m.group(0)
+                buf.append(tag)
+                dollar_tag = tag
+                i += len(tag)
+                continue
+
+        if ch == ";":
+            part = "".join(buf).strip()
+            if part:
+                stmts.append(part)
+            buf = []
+            i += 1
+            continue
+
+        buf.append(ch)
+        i += 1
+
+    tail = "".join(buf).strip()
+    if tail:
+        stmts.append(tail)
+    return stmts
 
 
 class RowDriftError(RuntimeError):
@@ -98,3 +238,7 @@ class BaseConnector(ABC):
         is_ddl: bool = False,
     ) -> Dict[str, Any]:
         """Execute mutation safely; raise RowDriftError & rollback if count mismatches."""
+
+    def execute_mutation(self, statement: str, is_ddl: bool = False) -> Dict[str, Any]:
+        """Convenience wrapper for direct human-initiated DML/DDL execution."""
+        return self.execute_mutation_in_transaction(statement, expected_affected=None, is_ddl=is_ddl)

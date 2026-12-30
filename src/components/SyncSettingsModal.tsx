@@ -100,13 +100,12 @@ export const SyncSettingsModal: React.FC<Props> = ({ onClose, onSynced, onNotify
   };
 
   const handleSave = async (): Promise<boolean> => {
-    const effectiveEnabled = enabled || Boolean(syncDir.trim());
-    if (effectiveEnabled && !syncDir.trim()) {
+    if (enabled && !syncDir.trim()) {
       setFeedback({ ok: false, message: '开启同步前，请先选择或填写同步目录路径' });
       dirInputRef.current?.focus();
       return false;
     }
-    if (effectiveEnabled && encryptionEnabled && !hasPassphrase && !passphrase.trim()) {
+    if (enabled && encryptionEnabled && !hasPassphrase && !passphrase.trim()) {
       setFeedback({ ok: false, message: '已开启端到端加密，请先填写同步口令（或关闭加密开关）' });
       passInputRef.current?.focus();
       return false;
@@ -114,14 +113,13 @@ export const SyncSettingsModal: React.FC<Props> = ({ onClose, onSynced, onNotify
     setSaving(true);
     setFeedback(null);
     try {
-      const payload = { ...buildPayload(), enabled: effectiveEnabled };
-      const saved = await api.saveSyncSettings(payload);
+      const saved = await api.saveSyncSettings(buildPayload());
       applySettings(saved);
       setPassphrase('');
       setSavedFlash(true);
       setTimeout(() => setSavedFlash(false), 1800);
-      setFeedback({ ok: true, message: '同步配置已保存' });
-      onNotify?.('同步配置已保存');
+      setFeedback({ ok: true, message: enabled ? '同步配置已保存' : '已保存（目录同步已停用）' });
+      onNotify?.(enabled ? '同步配置已保存' : '目录同步已停用');
       return true;
     } catch (e) {
       setFeedback({ ok: false, message: `保存失败：${(e as Error).message}` });

@@ -8,7 +8,7 @@ and single-query bulk autocomplete metadata.
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-from app.connectors.base import BaseConnector, RowDriftError
+from app.connectors.base import BaseConnector, RowDriftError, split_sql_statements
 
 
 def _quote_db2(name: str) -> str:
@@ -340,7 +340,7 @@ class DB2Connector(BaseConnector):
         try:
             cur = conn.cursor()
             total = 0
-            for stmt in [s.strip() for s in statement.split(";") if s.strip()]:
+            for stmt in split_sql_statements(statement):
                 cur.execute(stmt)
                 if cur.rowcount and cur.rowcount > 0:
                     total += cur.rowcount

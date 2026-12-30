@@ -506,7 +506,11 @@ def execute_query(conn_id: str, req: QueryRequest) -> Dict[str, Any]:
             default_limit=req.limit,
         )
         if caller_mode == "HUMAN_READ" and check["category"] != "READ":
-            mres = connector.execute_mutation(req.sql)
+            mres = connector.execute_mutation_in_transaction(
+                req.sql,
+                expected_affected=None,
+                is_ddl=(check.get("category") == "DDL"),
+            )
             affected = int(mres.get("affected_rows", 0))
             lat = mres.get("latency_ms", 0)
             system_db.append_audit_log(
@@ -573,7 +577,12 @@ def _build_sql_dump(conn_rec: Dict[str, Any], table: Optional[str] = None, inclu
         raise ValueError("SQL 转储仅适用于关系型数据库")
 
     def q(ident: str) -> str:
-        return f"`{ident}`" if db_type in ("mysql", "mariadb") else f'"{ident}"'
+        parts = [p.strip() for p in ident.split(".") if p.strip()]
+        if db_type in ("mysql", "mariadb", "doris"):
+            return ".".join(f"`{p.replace('`', '``')}`" for p in parts)
+        if db_type == "mssql":
+            return ".".join(f"[{p.replace(']', ']]')}]" for p in parts)
+        return ".".join(f'"{p.replace(chr(34), chr(34) * 2)}"' for p in parts)
 
     target_tables: List[str] = []
     if table and table.strip():
@@ -1261,12 +1270,12 @@ def sync_now(req: Optional[SyncRunRequest] = None) -> Dict[str, Any]:
 
 @app.post("/api/sync/auto-exit")
 def sync_auto_exit() -> Dict[str, Any]:
-    """Best-effort push triggered by desktop host right before app quit."""
+    """Best-effort two-way sync (pull-merge then push) triggered right before app quit."""
     cfg = system_db.get_sync_settings(include_passphrase=True)
     if not cfg.get("enabled") or not cfg.get("auto_sync_on_exit") or not cfg.get("sync_dir"):
         return {"ok": True, "skipped": True}
     try:
-        return sync_manager.push()
+        return sync_manager.sync_now()
     except Exception as e:
         system_db.record_sync_result("error", str(e))
         return {"ok": False, "error": str(e)}

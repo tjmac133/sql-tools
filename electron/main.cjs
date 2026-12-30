@@ -55,7 +55,7 @@ function cleanupStaleEngine() {
     if (process.platform === 'win32') {
       execSync('taskkill /F /IM sql-tools-engine.exe', { stdio: 'ignore' });
     } else {
-      execSync('pkill -f sql-tools-engine', { stdio: 'ignore' });
+      execSync('pkill -x sql-tools-engine', { stdio: 'ignore' });
     }
   } catch {
     // no stale engine running
@@ -199,7 +199,7 @@ ipcMain.handle('dialog:pickDirectory', async (_event, defaultPath) => {
   return res.filePaths[0];
 });
 
-function triggerAutoExitSync(timeoutMs = 1800) {
+function triggerAutoExitSync(timeoutMs = 3500) {
   return new Promise((resolve) => {
     const req = http.request(
       `${ENGINE_URL}/api/sync/auto-exit`,
@@ -222,7 +222,7 @@ app.on('before-quit', (e) => {
   if (!isQuitting && engineProc && !engineProc.killed) {
     e.preventDefault();
     isQuitting = true;
-    triggerAutoExitSync(1800).finally(() => {
+    triggerAutoExitSync(3500).finally(() => {
       stopEngine();
       app.quit();
     });

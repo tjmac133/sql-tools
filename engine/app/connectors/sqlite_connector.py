@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from app.connectors.base import BaseConnector, RowDriftError
+from app.connectors.base import BaseConnector, RowDriftError, split_sql_statements
 
 
 def _quote_ident(name: str) -> str:
@@ -323,7 +323,7 @@ class SQLiteConnector(BaseConnector):
         conn.isolation_level = None
         try:
             conn.execute("BEGIN IMMEDIATE")
-            statements = [s.strip() for s in statement.split(";") if s.strip()]
+            statements = split_sql_statements(statement)
             total_affected = 0
             for stmt in statements:
                 cur = conn.execute(stmt)

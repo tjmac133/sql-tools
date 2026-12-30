@@ -474,4 +474,36 @@ def test_encrypted_folder_sync_push_and_pull(env_ctx, tmp_path):
     assert len(search_b["evidence_chunks"]) >= 1
 
 
+def test_split_sql_statements_and_execute_mutation(env_ctx):
+    from app.connectors.base import split_sql_statements
+    from app.connectors.factory import get_connector
+
+    script = """
+    -- comment with ; semicolon
+    UPDATE orders SET remark = 'a;b;''c' WHERE id = 1;
+    /* block ; comment */
+    CREATE FUNCTION foo() RETURNS void AS $$
+    BEGIN
+      PERFORM 1;
+      PERFORM 2;
+    END;
+    $$ LANGUAGE plpgsql;
+    """
+    stmts = split_sql_statements(script)
+    assert len(stmts) == 2
+    assert "'a;b;''c'" in stmts[0]
+    assert "PERFORM 2;" in stmts[1]
+
+    # Verify BaseConnector.execute_mutation works end-to-end with semicolons inside string literals
+    sys_db: SystemDB = env_ctx["sys_db"]
+    conn_rec = sys_db.get_connection(DEMO_CONN_ID, include_password=True)
+    connector = get_connector(conn_rec)
+    res = connector.execute_mutation("UPDATE orders SET remark = 'alpha;beta' WHERE id = 1;")
+    assert res["ok"] is True
+    assert res["affected_rows"] == 1
+    row = connector.execute_readonly("SELECT remark FROM orders WHERE id = 1", limit=1)["rows"][0]
+    assert row["remark"] == "alpha;beta"
+
+
+
 
